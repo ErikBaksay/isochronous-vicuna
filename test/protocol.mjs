@@ -1,0 +1,37 @@
+import fs from 'fs'; import assert from 'assert'; import vm from 'vm';
+const src = ['core','sim'].map(f => fs.readFileSync(new URL(`../src/${f}.js`, import.meta.url),'utf8')).join('') + ';({SimRing,Ring,Bundles,parseMany,decode,answerChallenge,REQ,hex,unhex,validateBatch,parseLive,makeClock,analyse,le,F})';
+const M = vm.runInThisContext(src); const {hex,unhex,REQ}=M; let n=0; const eq=(a,b,m)=>{assert.deepStrictEqual(JSON.parse(JSON.stringify(a)),b,m);n++};
+// vectors from open_oura's own tests
+eq(hex(await M.answerChallenge(unhex('4431967d8bacc2659743142b68391d9a'),unhex('0e2d6a0a08c99b4365f458e6e97382'))),'a38a8772d3acb6db5c2b516dd56987c8');
+eq(hex(REQ.time(1700000000,2)),'120900f153650000000002'); eq(hex(REQ.time(1700000000,-6)),'120900f1536500000000fa');
+eq(hex(REQ.events(0,8)),'10090000000008ffffffff'); eq(hex(REQ.eventsExt(1234,65535)),'2f0c410008e2010000000000ffff');
+eq(hex(REQ.featMode(2,3)),'2f03220203'); eq(hex(REQ.featSub(2,2)),'2f03260202'); eq(hex(REQ.serial()),'1803080010');
+eq(M.parseMany(unhex('0d0639000000360f290100')).map(p=>p.tag),[13,41]);
+const B=new M.Bundles(); const bun=M.parseMany(unhex('2fa343a000e57e13b4afb6c604ca0000d32c00a243b63b27ce5400217f0f01cc16b71956f3385f8533c75a54255d4708bdbe013daf114d15f47e10e72eac9555133d255451a806516b3f00117f0f01a82ead954f9b3f59874fc8656449114608fd0bcf0bb80bdd0cd74709e1af013ab8054f10029d7e10c22d8c1e30db572ac21bcb055f963c6cbf7f0f014755b44b5102544b4150cd5a6b2450470983bd013cd0ec600b01'))[0];
+eq(B.push(bun.p.slice(1)).map(e=>hex([e.tag,e.b.length+4,...M.le(e.ds,4),...e.b])),["7e123c60ba00ca0000d32c00a243b63b27ce5400","7f123d60ba00cc16b71956f3385f8533c75a5425","47093061ba003daf114d15","7e126c61ba00ac9555133d255451a806516b3f00","7f126d61ba00a82ead954f9b3f59874fc8656449","460a7b61ba00cf0bb80bdd0c","470a5c62ba003ab8054f1002","7e129662ba008c1e30db572ac21bcb055f963c6c","7f129762ba004755b44b5102544b4150cd5a6b24","470a8863ba003cd0ec600b01"]);
+const S=new M.Bundles(); eq(S.push(unhex('0600aa')).length,0); eq(S.push(unhex('430364bbcc'))[0].ds,1);
+eq(M.decode(0x80,unhex('9d09940b9d0d9a099a09a62e946e')).ibi[0],1257);
+eq(M.decode(0x46,unhex('1c0dec0b8d0aa90e1f0dae0c9c0c')).temps[3],37.53); eq(M.decode(0x46,unhex('ff7f')),null);
+eq(M.decode(0x76,unhex('74376100e6366500')),{start:6371188,end:6633190}); eq(M.decode(0x42,unhex('4fd2376a0000000000')).unix,1782043215);
+eq(M.decode(0x6a,[104,253,16,8,112,100,3,1,0,128]),{hr:52,breath:14,moves:3,state:1}); eq(M.decode(0x50,[3,10,128,144]).met,[1,12.8,16]);
+eq(M.parseLive(M.parseMany(unhex('2f0f280201020000dd1200000000420c7f'))[0]),{ibi:733,bpm:81}); eq(M.parseLive(M.parseMany(unhex('2f0f280201020000b62300000000420c7f'))[0]),null);
+let v=M.validateBatch([{ds:6906620},{ds:2390248269},{ds:3970646416}],6906561); eq([v.events.length,v.max,v.rejected],[1,6906620,2]);
+v=M.validateBatch([{ds:7},{ds:160520000},{ds:160520010}],0); eq([v.events.length,v.rejected],[2,1]);
+// no destructive request exists
+assert(!Object.values(REQ).some(f=>f.length===0&&[0x1a,0x2b,0x03].includes(f()[0]))); n++;
+for (const ext of [false,true]) {
+  const sim=new M.SimRing({ext}); // many events share one time across the 255 boundary
+  const at=sim.events[250].ds; for(let i=0;i<20;i++) sim.events.push({ds:at,tag:0x43,b:Uint8Array.of(i)}); sim.events.sort((a,b)=>a.ds-b.ds);
+  const ring=new M.Ring(sim,()=>{},60), key=unhex('00112233445566778899aabbccddeeff');
+  await assert.rejects(ring.login(key),e=>e.auth===2); eq(await ring.installKey(key),0); await ring.login(key); eq(await ring.battery(),87);
+  await assert.rejects(ring.login(unhex('ff'.repeat(16))),e=>e.auth===1); await ring.login(key);
+  await ring.setTime(); const db=new Map(); let cur=0;
+  const save=(ev,next)=>{for(const e of ev)db.set(e.ds+'/'+e.tag+'/'+hex(e.b),e);cur=next};
+  const r=await ring.drain(0,save); eq(db.size,new Set(sim.events.map(e=>e.ds+'/'+e.tag+'/'+hex(e.b))).size,'all events, ext='+ext);
+  const again=await ring.drain(r.cursor,save); eq(again.total,0);
+  const ev=[...db.values()], clock=M.makeClock(ev.filter(e=>e.tag===0x42).map(e=>({ds:e.ds,unix:M.decode(0x42,e.b).unix})));
+  assert(Math.abs(clock(sim.now())-Date.now()/1000)<2); const a=M.analyse(ev,clock); assert(a.nights.length>=3&&a.nights[0].low>40&&a.nights[0].hrv>30&&a.nights[0].spo2>90); n+=2;
+  console.log('ext',ext,db.size,'events',a.nights[0]);
+  const sent=sim.sent.length, ac=new AbortController(), beats=[]; const L=ring.live(b=>beats.push(b.bpm),ac.signal); await new Promise(r=>setTimeout(r,2600)); ac.abort(); await L; assert(beats.length>=1); eq(sim.modes[2],1); eq(sim.sent.slice(sent,sent+4),['160102','1c01bf','2f03220203','2f03260202']); sim.close();
+}
+console.log(n,'checks passed');

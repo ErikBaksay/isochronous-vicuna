@@ -1,0 +1,6 @@
+shots/
+*.key
+ring-key*
+ring-data-*
+__pycache__/
+.DS_Store

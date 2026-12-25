@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- Blocks every network request from this page: data can only leave as a file you save or text you copy. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#dde2e5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1d26" media="(prefers-color-scheme: dark)">
+<title>Ring</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2314232e'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%23dde2e5' stroke-width='7'/%3E%3C/svg%3E">
+<style>
+:root{--bg:#dde2e5;--panel:#eef1f2;--ink:#14232e;--mute:#4b5e6a;--line:#c3ccd1;--night:#34498f;--pulse:#b92443;--act:#14232e;--on-act:#fff;--bad:#a32018;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1d26;--panel:#182b37;--ink:#e3ebef;--mute:#9db0bb;--line:#2c4250;--night:#8fa3f0;--pulse:#ff6f88;--act:#e3ebef;--on-act:#0f1d26;--bad:#ffa39a}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,Roboto,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1180px;margin:0 auto;padding:16px 20px 56px}
+h1,h2,h3,p{margin:0}h1{font-size:22px;font-weight:600}h2{font-size:20px;font-weight:600}
+p{max-width:62ch}.mute{color:var(--mute)}.small{font-size:14px}
+button,.btn{font:inherit;font-weight:600;min-height:48px;padding:10px 18px;border-radius:24px;border:1.5px solid var(--act);background:transparent;color:var(--ink);cursor:pointer}
+button.main{background:var(--act);color:var(--on-act)}button:disabled{opacity:.45;cursor:default}
+button.plain{border-color:transparent;padding-inline:0;text-decoration:underline;text-underline-offset:4px;font-weight:500}
+:focus-visible{outline:3px solid var(--night);outline-offset:3px}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+header{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:space-between;padding-bottom:16px}
+#msg{display:none;padding:12px 16px;border-left:4px solid var(--night);background:var(--panel);margin-bottom:16px}
+#msg.on{display:block}#msg.bad{border-color:var(--bad);color:var(--bad)}
+.demo{background:var(--night);color:var(--bg);padding:8px 16px;margin-bottom:12px;display:flex;flex-wrap:wrap;gap:4px 16px;justify-content:space-between;align-items:center}
+.demo button{color:inherit;min-height:40px;padding-block:4px}
+.top{display:grid;gap:28px 44px}
+@media (min-width:860px){.top{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);align-items:start}}
+.dial{position:relative;max-width:600px;margin:0 auto;width:100%}
+.dial svg{display:block;width:100%;height:auto;touch-action:pan-y}
+.mid{position:absolute;inset:0;display:grid;place-content:center;text-align:center;pointer-events:none}
+.mid b{font-size:clamp(52px,11vw,88px);line-height:1;font-weight:300;letter-spacing:-.03em}
+.mid span{color:var(--mute);font-size:15px}
+.live .mid b{color:var(--pulse)}
+.center{display:flex;justify-content:center;padding-top:8px}
+.big{font-size:44px;font-weight:300;line-height:1.15;letter-spacing:-.02em}
+dl{margin:14px 0 0}dl div{display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-top:1px solid var(--line)}
+dt{color:var(--mute)}dd{margin:0;font-weight:600;text-align:right}
+section{margin-top:36px}section>h2{margin-bottom:8px}
+table{border-collapse:collapse;width:100%}th,td{text-align:right;padding:9px 0 9px 14px;border-top:1px solid var(--line);white-space:nowrap}
+th{font-weight:500;color:var(--mute);border-top:0}th:first-child,td:first-child{text-align:left;padding-left:0}.scroll{overflow-x:auto}
+summary{min-height:44px;display:flex;align-items:center;cursor:pointer;text-decoration:underline;text-underline-offset:4px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;background:var(--panel);padding:12px;max-height:320px;overflow:auto;margin:8px 0}
+ol.steps{list-style:none;padding:0;margin:24px 0;counter-reset:s;max-width:680px}
+ol.steps li{counter-increment:s;padding:18px 0 18px 52px;border-top:1px solid var(--line);position:relative}
+ol.steps li::before{content:counter(s);position:absolute;left:0;top:18px;width:32px;height:32px;border-radius:50%;border:1.5px solid var(--mute);display:grid;place-items:center;font-weight:600}
+ol.steps li.done::before{content:"✓";background:var(--act);color:var(--on-act);border-color:var(--act)}
+ol.steps li.wait{opacity:.5}ol.steps .row{margin-top:12px}
+label.sw{display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:52px;border-top:1px solid var(--line)}
+label.sw input{width:24px;height:24px;accent-color:var(--night)}
+input.key{font:inherit;width:100%;max-width:440px;min-height:48px;padding:8px 14px;border:1.5px solid var(--mute);border-radius:8px;background:var(--panel);color:var(--ink)}
+svg text{fill:var(--mute);font-size:13px}
+.halo{stroke:var(--panel);stroke-width:5px;paint-order:stroke}
+@media (max-width:480px){table{font-size:13px}th,td{padding-left:6px}}
+</style>
+</head>
+<body>
+<main>
+<div class="demo" id="demo" hidden><span>Demo with made-up data. No ring is connected.</span><button class="plain" id="leave">Leave demo</button></div>
+<div id="msg" role="status" aria-live="polite"></div>
+<div id="app"></div>
+</main>
+<script>
+'use strict';
+/* ---------- Ring protocol. Ported from open_oura (MIT, (c) 2026 Thomas Marchand) ---------- */
+const SVC = '98ed0001-a541-11e4-b6a0-0002a5d5c51b';
+const CHR_WRITE = '98ed0002-a541-11e4-b6a0-0002a5d5c51b';
+const COMPANY = 0x02b2;
+const F = { DAY_HR: 2, SPO2: 4, REST_HR: 8 };
+
+const hex = b => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+const unhex = s => Uint8Array.from((s.match(/../g) || []).map(h => parseInt(h, 16)));
+const u16 = (b, o) => b[o] | (b[o + 1] << 8);
+const i16 = (b, o) => (u16(b, o) << 16) >> 16;
+const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+const le = (n, len) => { const o = new Uint8Array(len); for (let i = 0; i < len; i++) { o[i] = n % 256; n = Math.floor(n / 256); } return o; };
+const cat = (...a) => { const o = new Uint8Array(a.reduce((s, x) => s + x.length, 0)); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const median = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+
+/* One notification can hold several tag|length|payload packets. */
+function parseMany(f) {
+  const out = [];
+  let i = 0;
+  while (i + 2 <= f.length) {
+    const end = i + 2 + f[i + 1];
+    if (end > f.length) break;
+    out.push({ tag: f[i], p: f.slice(i + 2, end) });
+    i = end;
+  }
+  if (!out.length && f.length >= 2) out.push({ tag: f[0], p: f.slice(2) });
+  return out;
+}
+
+/* The ring wants AES-128 of its padded 15 byte challenge. One CBC block with a zero IV is the same thing. */
+async function answerChallenge(key, nonce) {
+  const k = await crypto.subtle.importKey('raw', key, 'AES-CBC', false, ['encrypt']);
+  const c = await crypto.subtle.encrypt({ name: 'AES-CBC', iv: new Uint8Array(16) }, k, nonce.slice(0, 16));
+  return new Uint8Array(c).slice(0, 16);
+}
+
+/* Every request this app can send. Reset and firmware commands are left out on purpose. */
+const REQ = {
+  firmware: () => unhex('0803000000'),
+  battery: () => unhex('0c00'),
+  serial: () => unhex('1803080010'),
+  hardware: () => unhex('1803180010'),
+  nonce: () => unhex('2f012b'),
+  auth: enc => cat([0x2f, 17, 0x2d], enc),
+  setKey: key => cat([0x24, 16], key),
+  time: (unix, tz) => cat([0x12, 9], le(unix, 8), [tz & 255]),
+  stream: () => unhex('160102'),
+  notify: () => unhex('1c01bf'),
+  flush: () => unhex('280100'),
+  events: (ds, max) => cat([0x10, 9], le(ds, 4), [max], [255, 255, 255, 255]),
+  eventsExt: (ds, max) => cat([0x2f, 12, 0x41, 0], le(ds * 100, 8), le(max, 2)),
+  featStatus: f => Uint8Array.of(0x2f, 2, 0x20, f),
+  featMode: (f, m) => Uint8Array.of(0x2f, 3, 0x22, f, m),
+  featSub: (f, m) => Uint8Array.of(0x2f, 3, 0x26, f, m),
+};
+
+/* Newer firmware sends history as length prefixed bundles split over packets. */
+class Bundles {
+  constructor() { this.buf = new Uint8Array(0); }
+  push(chunk) {
+    this.buf = cat(this.buf, chunk);
+    const out = [];
+    while (this.buf.length >= 2) {
+      const n = u16(this.buf, 0);
+      if (this.buf.length < 2 + n) break;
+      if (n) out.push(...this.unpack(this.buf.slice(2, 2 + n)));
+      this.buf = this.buf.slice(2 + n);
+    }
+    return out;
+  }
+  unpack(b) {
+    const out = [];
+    let i = 0, lastMs = null, lastTs = null;
+    while (i + 3 <= b.length) {
+      const tag = b[i + 1], start = i + 3, end = start + b[i + 2];
+      if (tag < 0x41 || end > b.length) break;
+      let v = 0, used = 0, ok = false;
+      for (let k = 0; k < 10 && start + k < end; k++) {
+        v += (b[start + k] & 0x7f) * 2 ** (7 * k); used = k + 1;
+        if (!(b[start + k] & 0x80)) { ok = true; break; }
+      }
+      if (!ok) break;
+      const ms = lastMs !== null && v < 1e8 ? lastMs + v : v;
+      lastMs = ms;
+      let ts = Math.floor(ms / 100);
+      if (lastTs !== null && v > 0 && ts <= lastTs) ts = lastTs + 1;
+      lastTs = ts;
+      out.push({ ds: ts, tag, b: b.slice(start + used, end) });
+      i = end;
+    }
+    return out;
+  }
+}
+
+const MAX_JUMP = 180 * 864000, MAX_DS = 5 * 365 * 864000;
+
+/* Drops corrupt or repeated events so a bad timestamp cannot move the bookmark. */
+function validateBatch(events, start) {
+  let anchor = start || null, min = 0, rejected = 0;
+  if (!start) {
+    const ts = events.map(e => e.ds).filter(t => t <= MAX_DS).sort((a, b) => a - b);
+    if (ts.length) { const m = ts[ts.length >> 1]; anchor = min = ts.find(t => m - t <= MAX_JUMP); }
+  }
+  let max = start;
+  const good = events.filter(e => {
+    if (e.ds < start) return false;
+    if ((!start && (e.ds > MAX_DS || e.ds < min)) || (anchor !== null && e.ds > anchor + MAX_JUMP)) { rejected++; return false; }
+    anchor = Math.max(anchor ?? e.ds, e.ds); max = Math.max(max, e.ds);
+    return true;
+  });
+  return { events: good, max, rejected };
+}
+
+/* Turns stored bytes into readings. Returns null for anything not understood; the bytes stay stored. */
+function decode(tag, b) {
+  switch (tag) {
+    case 0x42: return b.length >= 4 ? { unix: u32(b, 0) } : null;
+    case 0x85: return b.length >= 10 ? { unix: u32(b, 0) } : null;
+    case 0x46: case 0x69: case 0x75: {
+      if (!b.length || b.length % 2) return null;
+      const c = []; for (let i = 0; i < b.length; i += 2) c.push(i16(b, i) / 100);
+      return c.every(x => x >= -40 && x <= 85) ? { temps: c } : null;
+    }
+    case 0x5d: {
+      if (!b.length || b.length % 2) return null;
+      const s = []; for (let i = 0; i < b.length; i += 2) s.push({ hr: b[i], hrv: b[i + 1] });
+      return { five: s };
+    }
+    case 0x80: {
+      const ibi = [];
+      for (let i = 0; i + 1 < b.length; i += 2) {
+        const v = (b[i + 1] & 7) | (b[i] << 3);
+        if (((b[i + 1] >> 3) & 3) === 1 && v >= 300 && v <= 2000) ibi.push(v);
+      }
+      return { ibi };
+    }
+    case 0x60: {
+      if (b.length !== 14) return null;
+      const lo = [(b[12] >> 5) & 6, (b[12] >> 3) & 6, (b[12] >> 1) & 6, (b[12] & 3) << 1, (b[13] >> 5) & 6, (b[13] >> 3) & 6];
+      return { ibi: lo.map((l, k) => (b[6 + k] & 1) | (b[k] << 3) | l).filter(v => v >= 300 && v <= 2000) };
+    }
+    case 0x6a: return b.length >= 10 && b[6] < 120 && b[7] < 3 ? { hr: b[0] / 2, breath: b[4] / 8, moves: b[6], state: b[7] } : null;
+    case 0x6f: {
+      const e = b[b.length - 1] === 255 ? b.length - 1 : b.length;
+      const v = Array.from(b.slice(1, e)).filter(x => x >= 70 && x <= 100);
+      return v.length ? { spo2: v } : null;
+    }
+    case 0x8b: {
+      if (b.length < 4 || (b.length - 1) % 3) return null;
+      const v = [];
+      for (let o = 1; o + 3 <= b.length; o += 3) {
+        const r = ((b[o] << 8) | b[o + 1]) / 16384;
+        v.push(Math.min(100, Math.max(85, -13.4 * r * r - 5.1 * r + 105.2)));
+      }
+      return { spo2: v };
+    }
+    case 0x50: return b.length > 1 ? { met: Array.from(b.slice(1), x => x < 128 ? x * 0.1 : 12.8 + (x - 128) * 0.2) } : null;
+    case 0x76: return b.length >= 8 ? { start: u32(b, 0), end: u32(b, 4) } : null;
+  }
+  return null;
+}
+
+/* Live beat: 2f len 28 02 status state time:2 ibi:2. Top four bits of the interval must be 1 (valid). */
+function parseLive(pk) {
+  const p = pk.p;
+  if (pk.tag !== 0x2f || p[0] !== 0x28 || p[1] !== F.DAY_HR || p.length < 8) return null;
+  const ibi = ((p[7] & 15) << 8) | p[6];
+  return (p[7] >> 4) === 1 && ibi >= 300 && ibi <= 2000 ? { ibi, bpm: Math.floor(60000 / ibi) } : null;
+}
+
+const AUTH_TEXT = {
+  1: 'The ring has a different key. If it was set up in the Oura app, factory reset it first.',
+  2: 'The ring has no key yet. Install the key first.',
+  3: 'The ring belongs to another setup. Factory reset it first.',
+};
+
+class Ring {
+  /* link: { write(bytes), close(), onframe } */
+  constructor(link, log = () => {}, quiet = 1500) {
+    this.link = link; this.log = log; this.quiet = quiet;
+    this.sink = null; this.tail = Promise.resolve(); this.onlive = null;
+    link.onframe = f => {
+      for (const pk of parseMany(f)) {
+        const beat = parseLive(pk);
+        if (pk.tag === 0x2f && pk.p[0] === 0x28) { if (beat && this.onlive) this.onlive(beat); continue; }
+        if (this.sink) this.sink(pk);
+      }
+    };
+  }
+
+  /* Sends one request at a time and collects replies until `done` matches or the ring goes quiet. */
+  request(bytes, done, { quiet = this.quiet, name = '' } = {}) {
+    const run = () => new Promise((res, rej) => {
+      const got = []; let timer = null;
+      const finish = () => { clearTimeout(timer); this.sink = null; res(got); };
+      const arm = () => { clearTimeout(timer); timer = setTimeout(() => { this.log(`${name}: no more replies, ${got.length} received`); finish(); }, quiet); };
+      this.sink = pk => { got.push(pk); if (done && done(pk)) finish(); else arm(); };
+      this.abort = e => { clearTimeout(timer); this.sink = null; rej(e); };
+      Promise.resolve(this.link.write(bytes)).then(() => { if (this.sink) arm(); }, e => { this.sink = null; rej(e); });
+    });
+    const next = this.tail.then(run, run);
+    this.tail = next.catch(() => {});
+    return next;
+  }
+  drop() { if (this.sink && this.abort) this.abort(new Error('The ring disconnected.')); }
+
+  async one(bytes, tag, name) { return (await this.request(bytes, p => p.tag === tag, { name })).find(p => p.tag === tag)?.p; }
+  async ext(bytes, sub, name) { return (await this.request(bytes, p => p.tag === 0x2f && p.p[0] === sub, { name })).find(p => p.tag === 0x2f && p.p[0] === sub)?.p; }
+
+  async firmware() { const p = await this.one(REQ.firmware(), 0x09, 'firmware'); return p && p.length >= 6 ? `${p[3]}.${p[4]}.${p[5]}` : null; }
+  async battery() { const p = await this.one(REQ.battery(), 0x0d, 'battery'); return p && p.length ? p[0] : null; }
+  async text(bytes, name) { const p = await this.one(bytes, 0x19, name); return p && p[0] === 0 ? String.fromCharCode(...p.slice(1)).replace(/\0+$/, '').trim() : null; }
+  serial() { return this.text(REQ.serial(), 'serial'); }
+  hardware() { return this.text(REQ.hardware(), 'hardware'); }
+
+  async installKey(key) {
+    const p = await this.one(REQ.setKey(key), 0x25, 'install key');
+    if (!p) return null;
+    this.log(`install key: status ${p[0]}`);
+    return p[0];
+  }
+  async login(key) {
+    const n = await this.ext(REQ.nonce(), 0x2c, 'challenge');
+    if (!n || n.length < 2) throw new Error('The ring did not answer the login. Put it on its charger next to the tablet and try again.');
+    const p = await this.ext(REQ.auth(await answerChallenge(key, n.slice(1))), 0x2e, 'login');
+    if (!p) throw new Error('The ring did not confirm the login. Try again.');
+    this.log(`login: status ${p[1]}`);
+    if (p[1] !== 0) { const e = new Error(AUTH_TEXT[p[1]] || `The ring refused the login (status ${p[1]}).`); e.auth = p[1]; throw e; }
+  }
+  setTime(d = new Date()) { return this.one(REQ.time(Math.floor(d / 1000), Math.round(-d.getTimezoneOffset() / 30)), 0x13, 'set clock'); }
+  openStream() { return this.one(REQ.stream(), 0x17, 'open stream'); }
+  async mode(f) { const p = await this.ext(REQ.featStatus(f), 0x21, `sensor ${f} status`); return p && p.length >= 3 ? p[2] : null; }
+  async setMode(f, m) { const p = await this.ext(REQ.featMode(f, m), 0x23, `sensor ${f} set ${m}`); return p ? p[2] : null; }
+
+  /* Reads history from `cursor`. onBatch must store the events before it resolves. */
+  async drain(cursor, onBatch) {
+    let start = cursor, total = 0, tails = 0, ext = true, flush = true;
+    const end = p => p.tag === 0x11 || (p.tag === 0x2f && (p.p[0] === 0x42 || p.p[0] === 0));
+    const opt = { quiet: Math.min(this.quiet * 4, 6000), name: 'history' };
+    for (let round = 0; round < 100000; round++) {
+      if (flush) await this.one(REQ.flush(), 0x29, 'flush');
+      let pks;
+      if (ext) {
+        pks = await this.request(REQ.eventsExt(start, 4096), end, opt);
+        if (pks.some(p => p.tag === 0x2f && p.p[0] === 0)) { ext = false; this.log('history: using the older request'); }
+      }
+      if (!ext) pks = await this.request(REQ.events(start, 255), end, opt);
+      let left = null; const raw = [], bundles = new Bundles();
+      for (const { tag, p } of pks) {
+        if (tag === 0x11 && p.length >= 6) left = u32(p, 2);
+        else if (tag === 0x2f && p[0] === 0x42 && p.length >= 10) {
+          if (p[9]) throw new Error(`The ring refused the history request (code ${p[9]}).`);
+          left = u32(p, 4);
+        } else if (tag === 0x2f && p[0] === 0x43) raw.push(...bundles.push(p.slice(1)));
+        else if (tag >= 0x41 && p.length >= 4) raw.push({ ds: u32(p, 0), tag, b: p.slice(4) });
+      }
+      if (left === null) throw new Error('The connection dropped during sync. What was read is saved. Sync again to continue.');
+      const v = validateBatch(raw, start);
+      if (v.rejected) this.log(`history: ignored ${v.rejected} corrupt events`);
+      /* A full batch can stop in the middle of events that share a time. Ask for that time again; duplicates are ignored on save. */
+      const next = !v.events.length ? start : !ext && left > 0 && v.max > start ? v.max : v.max + 1;
+      total += v.events.length;
+      await onBatch(v.events, next, left, total);
+      const moved = v.events.length && next > start;
+      if (!moved) {
+        if (!left) break;
+        throw new Error('The ring says there is more data but sent none. Sync again.');
+      }
+      start = next; flush = left === 0;
+      if (left === 0 && v.events.length < 32) { if (++tails >= 3) break; } else tails = 0;
+    }
+    return { total, cursor: start };
+  }
+
+  /* The ring stops live mode after about 20 seconds, so it is requested again every 15. */
+  async live(onbeat, signal) {
+    this.onlive = onbeat;
+    const burst = async () => {
+      await this.ext(REQ.featMode(F.DAY_HR, 3), 0x23, 'live on');
+      await this.ext(REQ.featSub(F.DAY_HR, 2), 0x27, 'live subscribe');
+    };
+    try {
+      await this.openStream();
+      await this.one(REQ.notify(), 0x1d, 'notifications');
+      while (!signal.aborted) {
+        await burst();
+        for (let i = 0; i < 60 && !signal.aborted; i++) await sleep(250);
+      }
+    } finally {
+      this.onlive = null;
+      try { await this.setMode(F.DAY_HR, 1); await this.ext(REQ.featSub(F.DAY_HR, 0), 0x27, 'live off'); } catch { /* already disconnected */ }
+    }
+  }
+}
+
+/* ---------- Analysis ---------- */
+
+/* Ring time counts tenths of a second since start. Anchors tie it to the clock. */
+function makeClock(anchors) {
+  const a = [...anchors].sort((x, y) => x.ds - y.ds);
+  return ds => {
+    if (!a.length) return null;
+    let lo = 0, hi = a.length - 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (a[m].ds < ds) lo = m + 1; else hi = m; }
+    const c = a[lo], p = a[lo - 1];
+    const n = p && ds - p.ds < Math.abs(c.ds - ds) ? p : c;
+    return n.unix + (ds - n.ds) / 10;
+  };
+}
+
+function analyse(events, clock) {
+  const beats = [], hrv = [], breath = [], temp = [], spo2 = [], met = [], beds = [], sleepTimes = [];
+  for (const e of events) {
+    const d = decode(e.tag, e.b); if (!d) continue;
+    const t = clock(e.ds); if (t === null) continue;
+    if (e.tag === 0x80) for (const i of d.ibi) beats.push([t, 60000 / i]);
+    else if (e.tag === 0x60) { if (d.ibi.length >= 3) beats.push([t, 60000 / median(d.ibi)]); }
+    else if (e.tag === 0x5d) d.five.forEach((s, i) => { if (s.hrv) hrv.push([t + i * 300, s.hrv]); if (s.hr >= 30) beats.push([t + i * 300, s.hr]); });
+    else if (e.tag === 0x6a) { sleepTimes.push(t); if (d.breath >= 5 && d.breath <= 40) breath.push([t, d.breath]); if (d.hr >= 30) beats.push([t, d.hr]); }
+    else if (e.tag === 0x75 || e.tag === 0x69) temp.push([t, median(d.temps)]);
+    else if (e.tag === 0x6f || e.tag === 0x8b) spo2.push([t, median(d.spo2)]);
+    else if (e.tag === 0x50) d.met.forEach((m, i) => met.push([t + i * 60, m]));
+    else if (e.tag === 0x76 && d.end > d.start) beds.push({ start: clock(d.start), end: clock(d.end), source: 'ring' });
+  }
+  const byTime = (a, b) => a[0] - b[0];
+  for (const s of [beats, hrv, breath, temp, spo2, met]) s.sort(byTime);
+  const slots = new Map();
+  for (const [t, v] of beats) { const k = Math.floor(t / 300) * 300; if (!slots.has(k)) slots.set(k, []); slots.get(k).push(v); }
+  const hr = [...slots].map(([t, v]) => [t + 150, median(v)]).sort(byTime);
+
+  /* If the ring reported no bedtime, use a long run of its sleep samples. */
+  sleepTimes.sort((a, b) => a - b);
+  let run = null; const guess = [];
+  for (const t of sleepTimes) { if (run && t - run.end < 3600) run.end = t; else guess.push(run = { start: t, end: t, source: 'estimate' }); }
+  for (const g of guess) if (g.end - g.start >= 7200 && !beds.some(b => b.start < g.end && b.end > g.start)) beds.push(g);
+
+  const nights = new Map();
+  for (const b of beds) {
+    const len = b.end - b.start; if (len < 7200 || len > 57600) continue;
+    const id = dayId(b.end), old = nights.get(id);
+    if (old && old.end - old.start >= len) continue;
+    const within = s => s.filter(([t]) => t >= b.start && t <= b.end).map(x => x[1]);
+    const h = within(hr);
+    nights.set(id, { day: id, start: b.start, end: b.end, source: b.source, low: h.length ? Math.min(...h) : null, avg: mean(h), hrv: mean(within(hrv)), breath: median(within(breath)), temp: median(within(temp)), spo2: median(within(spo2)) });
+  }
+  return { hr, hrv, met, nights: [...nights.values()].sort((a, b) => b.end - a.end) };
+}
+function dayId(unix) { const d = new Date(unix * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+
+/* ---------- Simulated ring for demo mode. Speaks the same byte protocol as the real one. ---------- */
+class SimRing {
+  constructor({ key = null, ext = false, history = true, delay = 0 } = {}) {
+    this.key = key; this.ext = ext; this.delay = delay; this.modes = { 2: 0, 4: 0, 8: 1 }; this.sent = []; this.authed = false;
+    this.t0 = Date.now() / 1000 - 600000; this.events = history ? this.fake() : [];
+    this.onframe = () => {};
+  }
+  now() { return Math.round((Date.now() / 1000 - this.t0) * 10); }
+  ds(unix) { return Math.round((unix - this.t0) * 10); }
+  fake() {
+    const out = [], now = Date.now() / 1000, add = (u, tag, b) => { if (u <= now) out.push({ ds: this.ds(u), tag, b: Uint8Array.from(b) }); };
+    let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+    const mid = new Date(); mid.setHours(0, 0, 0, 0);
+    for (let d = -3; d <= 0; d++) {
+      const m = mid / 1000 + d * 86400, bed = m - 3600 * (0.6 + rnd()), up = m + 3600 * (6.6 + rnd());
+      for (let t = m - 5400; t < m + 81000; t += 300) {
+        const asleep = t > bed && t < up, x = (t - bed) / (up - bed);
+        const bpm = asleep ? 58 - 9 * Math.sin(Math.PI * Math.min(1, x * 1.15)) + rnd() * 4 : 68 + 9 * Math.sin((t - m) / 7000) + rnd() * 12 + ((t - m) > 62000 && (t - m) < 66000 ? 45 : 0);
+        const ibi = () => Math.round(60000 / (bpm + rnd() * 3));
+        if (asleep) {
+          const v = Array.from({ length: 6 }, ibi);
+          add(t, 0x60, [...v.map(i => i >> 3), ...v.map(i => 40 | (i & 1)), ((v[0] & 6) << 5) | ((v[1] & 6) << 3) | ((v[2] & 6) << 1) | ((v[3] & 6) >> 1), ((v[4] & 6) << 5) | ((v[5] & 6) << 3) | 2]);
+          add(t + 1, 0x5d, [Math.round(bpm), Math.round(42 + 24 * x + rnd() * 14)]);
+          add(t + 2, 0x6a, [Math.round(bpm * 2), 0, 0, 0, Math.round((13.6 + rnd()) * 8), 4, Math.floor(rnd() * 4), 1, 0, 0]);
+          add(t + 3, 0x75, le(Math.round((34.4 + rnd() * 0.5) * 100), 2));
+          const r = Math.round((0.70 + rnd() * 0.05) * 16384); add(t + 4, 0x8b, [0, r >> 8, r & 255, 200]);
+        } else add(t, 0x80, Array.from({ length: 7 }, ibi).flatMap(i => [i >> 3, (i & 7) | 8]));
+      }
+      add(up + 600, 0x76, [...le(this.ds(bed), 4), ...le(this.ds(up), 4)]);
+    }
+    return out.sort((a, b) => a.ds - b.ds);
+  }
+  close() { this.stopped = true; clearInterval(this.beat); }
+  async write(b) { this.sent.push(hex(b)); if (this.delay) await sleep(this.delay); setTimeout(() => this.handle(b), 1); }
+  say(...a) { this.onframe(Uint8Array.from(a.flatMap(x => typeof x === 'number' ? [x] : [...x]))); }
+  async handle(b) {
+    const p = b.slice(2);
+    switch (b[0]) {
+      case 0x08: return this.say(unhex('091202010002060701000105000cffeeddccbbaa'));
+      case 0x0c: return this.authed ? this.say(0x0d, 6, 87, 0, 0, 0, 0xf0, 0x0f) : null;
+      case 0x18: { const s = new TextEncoder().encode(p[0] === 8 ? 'DEMO00000000' : 'ORE_06'); return this.say(0x19, s.length + 1, 0, s); }
+      case 0x24: if (this.key) return this.say(0x25, 1, 1); this.key = p; return this.say(0x25, 1, 0);
+      case 0x12: this.events.push({ ds: this.now(), tag: 0x42, b: cat(b.slice(2, 6), [0, 0, 0, 0, 2]) }); return this.say(0x13, 0);
+      case 0x16: return this.say(0x17, 1, 0);
+      case 0x1c: return this.say(0x1d, 1, 0);
+      case 0x28: return this.say(0x29, 1, 0);
+      case 0x10: return this.legacy(u32(p, 0), p[4]);
+      case 0x2f: break;
+      default: return null;
+    }
+    if (p[0] === 0x2b) { this.nonce = crypto.getRandomValues(new Uint8Array(15)); return this.say(0x2f, 16, 0x2c, this.nonce); }
+    if (p[0] === 0x2d) {
+      if (!this.key) return this.say(0x2f, 2, 0x2e, 2);
+      this.authed = hex(await answerChallenge(this.key, this.nonce)) === hex(p.slice(1));
+      return this.say(0x2f, 2, 0x2e, this.authed ? 0 : 1);
+    }
+    if (p[0] === 0x20) return this.say(0x2f, 6, 0x21, p[1], this.modes[p[1]] ?? 0, 0, 0, 0);
+    if (p[0] === 0x22) { this.modes[p[1]] = p[2]; return this.say(0x2f, 3, 0x23, p[1], 0); }
+    if (p[0] === 0x26) { this.say(0x2f, 3, 0x27, p[1], 0); return this.pulse(p[2] === 2 && this.modes[2] === 3); }
+    if (p[0] === 0x41) return this.ext ? this.bundled(u32(p, 2) / 100, u16(p, 10)) : this.say(0x2f, 2, 0, 0x41);
+  }
+  pulse(on) {
+    clearInterval(this.beat); if (!on) return;
+    let n = 0;
+    this.beat = setInterval(() => { const i = 900 + Math.round(60 * Math.sin(n++ / 5)) + Math.round(Math.random() * 30); this.say(0x2f, 15, 0x28, 2, 1, 2, 0, 0, i & 255, 0x10 | (i >> 8), 0, 0, 0, 0, 0x42, 0x0c, 0x7f); }, 900);
+  }
+  pick(ds, max) { const all = this.events.filter(e => e.ds >= ds); return { take: all.slice(0, max), left: all.slice(max).reduce((s, e) => s + e.b.length + 6, 0) }; }
+  legacy(ds, max) {
+    const { take, left } = this.pick(ds, max);
+    for (const e of take) this.say(e.tag, e.b.length + 4, le(e.ds, 4), e.b);
+    this.say(0x11, 8, take.length & 255, 0, le(left, 4), 0, 0);
+  }
+  bundled(ds, max) {
+    const { take, left } = this.pick(Math.floor(ds), max);
+    const vi = n => { const o = []; do { o.push((n % 128) | (n >= 128 ? 128 : 0)); n = Math.floor(n / 128); } while (n); return o; };
+    let stream = [];
+    for (const e of take) { const body = [...vi(e.ds * 100), ...e.b], one = [0xaa, e.tag, body.length, ...body]; stream.push(...le(one.length, 2), ...one); }
+    for (let i = 0; i < stream.length; i += 150) { const c = stream.slice(i, i + 150); this.say(0x2f, c.length + 1, 0x43, c); }
+    this.say(0x2f, 10, 0x42, le(take.length, 2), 0, le(left, 4), 0, 0);
+  }
+}
+
+/* ---------- App ---------- */
+const DEMO = location.hash === '#demo';
+const $ = s => document.querySelector(s);
+const el = (t, a = {}, ...kids) => {
+  const n = document.createElement(t);
+  for (const [k, v] of Object.entries(a)) { if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else if (typeof v === 'boolean') n[k] = v; else n.setAttribute(k, v); }
+  n.append(...kids.flat().filter(x => x !== null && x !== undefined && x !== false)); return n;
+};
+const svg = (t, a = {}, ...kids) => { const n = document.createElementNS('http://www.w3.org/2000/svg', t); for (const k in a) n.setAttribute(k, a[k]); n.append(...kids); return n; };
+const clockText = u => new Date(u * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const dateText = u => new Date(u * 1000).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+const span = s => { const m = Math.round(s / 60); return `${Math.floor(m / 60)} h ${m % 60} min`; };
+const num = (v, d = 0) => v === null || v === undefined || Number.isNaN(v) ? null : v.toFixed(d);
+
+/* ---------- Storage: this browser only ---------- */
+const DB = {
+  open() {
+    return this.p ||= new Promise((res, rej) => {
+      const r = indexedDB.open(DEMO ? 'ring-demo' : 'ring', 1);
+      r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('meta'); d.createObjectStore('events', { keyPath: ['pid', 'ds', 'tag', 'h'] }); d.createObjectStore('anchors', { keyPath: ['pid', 'ds'] }); d.createObjectStore('nights', { keyPath: ['pid', 'day'] }); };
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+  },
+  async tx(stores, mode, fn) {
+    const d = await this.open();
+    return new Promise((res, rej) => { const t = d.transaction(stores, mode); const out = fn(t); t.oncomplete = () => res(out instanceof IDBRequest ? out.result : out); t.onerror = t.onabort = () => rej(t.error || new Error('Could not save on this device.')); });
+  },
+  get(k) { return this.tx('meta', 'readonly', t => t.objectStore('meta').get(k)); },
+  set(k, v) { return this.tx('meta', 'readwrite', t => { t.objectStore('meta').put(v, k); }); },
+  all(s, pid, from = 0) { return this.tx(s, 'readonly', t => t.objectStore(s).getAll(IDBKeyRange.bound([pid, from], [pid, []]))); },
+  wipe() { return new Promise((res, rej) => { this.p?.then(d => d.close()); this.p = null; const r = indexedDB.deleteDatabase(DEMO ? 'ring-demo' : 'ring'); r.onsuccess = () => res(); r.onerror = () => rej(r.error); r.onblocked = () => rej(new Error('Close other tabs with this app and try again.')); }); },
+};
+
+/* ---------- Bluetooth ---------- */
+const within = (p, ms, text) => Promise.race([p, sleep(ms).then(() => { throw new Error(text); })]);
+async function pickRing(showAll) {
+  const base = { optionalServices: [SVC] };
+  if (showAll) return navigator.bluetooth.requestDevice({ acceptAllDevices: true, ...base });
+  const filters = [{ services: [SVC] }, { namePrefix: 'Oura' }];
+  try { return await navigator.bluetooth.requestDevice({ filters: [...filters, { manufacturerData: [{ companyIdentifier: COMPANY }] }], ...base }); }
+  catch (e) { if (!(e instanceof TypeError)) throw e; return navigator.bluetooth.requestDevice({ filters, ...base }); }
+}
+class BleLink {
+  constructor(device) { this.device = device; this.onframe = () => {}; }
+  /* The first secured access makes Android ask to pair, and that access can fail. So each step is retried. */
+  async open() {
+    let last;
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      try {
+        log(`bluetooth: connecting, attempt ${attempt}`);
+        const g = await within(this.device.gatt.connect(), 25000, 'The ring did not answer. Move it closer and make sure no other phone is connected to it.');
+        const chars = await within((async () => (await g.getPrimaryService(SVC)).getCharacteristics())(), 20000, 'The ring connected but did not list its services.');
+        this.out = chars.find(c => c.uuid === CHR_WRITE);
+        if (!this.out) throw new Error('This device is not an Oura ring this app understands.');
+        let heard = 0;
+        for (const c of chars.filter(c => c.properties.notify || c.properties.indicate)) {
+          c.addEventListener('characteristicvaluechanged', this.recv ||= e => { const v = e.target.value; this.onframe(new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength))); });
+          /* Do not disconnect on the first failure: Android may still be showing its pairing request. */
+          const main = c.uuid.startsWith('98ed0003');
+          for (let i = 1; ; i++) {
+            try { await within(c.startNotifications(), 40000, 'Pairing was not confirmed.'); heard++; break; }
+            catch (e) { log(`bluetooth: channel ${c.uuid.slice(4, 8)} failed: ${e.message}`); if (!main) break; if (i >= 8 || !g.connected) throw e; say('Waiting for pairing. Accept the request if Android shows one, also check the notifications.'); await sleep(3000); }
+          }
+        }
+        if (!heard) throw new Error('The ring offers no reply channel.');
+        log(`bluetooth: connected, ${heard} channels`);
+        return;
+      } catch (e) { last = e; log(`bluetooth: ${e.name}: ${e.message}`); try { this.device.gatt.disconnect(); } catch { /* not connected */ } await sleep(1200 * attempt); }
+    }
+    throw last;
+  }
+  async write(b) {
+    for (let i = 0; ; i++) {
+      try { return await (this.out.properties.write ? this.out.writeValueWithResponse(b) : this.out.writeValueWithoutResponse(b)); }
+      catch (e) { log(`bluetooth: send failed: ${e.message}`); if (i >= 2 || !this.device.gatt.connected) throw e; await sleep(1500); }
+    }
+  }
+  close() { this.device.gatt.disconnect(); }
+}
+
+/* ---------- State ---------- */
+const S = { cfg: null, ring: null, link: null, device: null, busy: '', live: null, bpm: null, info: {}, modes: {}, data: null, nights: [], step: 1, draft: null, showAll: false, saved: false };
+const lines = [];
+/* The log holds step names and results only. Never the key, the challenge, the serial or any health value. */
+function log(t) { lines.push(`${new Date().toLocaleTimeString([], { hour12: false })} ${t}`); if (lines.length > 600) lines.shift(); const p = $('#log'); if (p) p.textContent = lines.join('\n'); }
+function say(t, bad) { const m = $('#msg'); m.textContent = t || ''; m.className = t ? (bad ? 'on bad' : 'on') : ''; }
+
+const HELP = {
+  NotFoundError: 'No ring was chosen. If it was not in the list, use “Show all Bluetooth devices”.',
+  NotAllowedError: 'Bluetooth was blocked. Allow it for this page in Chrome, and allow Location for Chrome in Android settings.',
+  SecurityError: 'This page is not allowed to use Bluetooth. Open it at its https address in Chrome.',
+  NetworkError: 'The Bluetooth connection failed. Put the ring on its charger next to the tablet and try again.',
+};
+async function run(name, fn) {
+  if (S.busy) return;
+  S.busy = name; say(name + '…'); render();
+  let lock; try { lock = await navigator.wakeLock?.request('screen'); } catch { /* optional */ }
+  try { const t = await fn(); say(t || ''); }
+  catch (e) { log(`failed: ${e.name}: ${e.message}`); say(HELP[e.name] || e.message, true); }
+  finally { lock?.release?.(); S.busy = ''; render(); }
+}
+
+async function connect() {
+  if (S.ring) return S.ring;
+  let link;
+  if (DEMO) link = S.link || new SimRing({ key: S.cfg && unhex(S.cfg.key), delay: 5 });
+  else {
+    if (!S.device) {
+      S.device = await pickRing(S.showAll);
+      S.device.addEventListener('gattserverdisconnected', () => { log('bluetooth: disconnected'); S.live?.abort(); S.ring?.drop(); S.ring = S.link = null; if (!S.busy) render(); });
+    }
+    link = new BleLink(S.device); await link.open();
+  }
+  S.link = link;
+  return S.ring = new Ring(link, log, DEMO ? 300 : 1500);
+}
+
+/* ---------- Setup ---------- */
+const setupConnect = () => run('Connecting to the ring', async () => {
+  const ring = await connect();
+  const fw = await ring.firmware(); log(`ring: firmware ${fw}`);
+  if (!fw) throw new Error('Connected, but the ring did not reply. Try again with the ring on its charger.');
+  S.info.fw = fw;
+  if (!S.draft) { S.draft = { pid: Date.now(), key: hex(crypto.getRandomValues(new Uint8Array(16))) }; await DB.set('draft', S.draft); }
+  S.step = 2; return 'Connected. Save the key before you go on.';
+});
+const setupInstall = () => run('Installing the key', async () => {
+  const ring = await connect(), key = unhex(S.draft.key);
+  const st = await ring.installKey(key);
+  if (st) throw new Error(`The ring refused the key (status ${st}). It probably already has one. Factory reset the ring, then connect again.`);
+  await ring.login(key);
+  await adopt(S.draft);
+  for (const f of [F.DAY_HR, F.SPO2, F.REST_HR]) if (await ring.mode(f) === 0) await ring.setMode(f, 1);
+  return sync(ring);
+});
+async function adopt(d) { S.cfg = { pid: d.pid, key: d.key, cursor: 0, last: null }; await DB.set('cfg', S.cfg); await DB.set('draft', null); S.draft = null; S.step = 1; navigator.storage?.persist?.().then(ok => log(`storage: protected ${ok}`)); }
+function useKey(text) {
+  const k = text.replace(/[^0-9a-fA-F]/g, '').toLowerCase();
+  if (k.length !== 32) return say('A ring key has 32 characters, 0 to 9 and a to f.', true);
+  run('Checking the key', async () => { const ring = await connect(); await ring.login(unhex(k)); await adopt({ pid: Date.now(), key: k }); return sync(ring); });
+}
+
+/* ---------- Sync ---------- */
+async function sync(ring) {
+  const { cfg } = S;
+  await ring.openStream();
+  if (await ring.setTime() === undefined) log('set clock: no confirmation');
+  S.info.fw ||= await ring.firmware(); S.info.battery = await ring.battery();
+  await ring.one(REQ.flush(), 0x29, 'sleep analysis');
+  for (const f of [F.DAY_HR, F.SPO2, F.REST_HR]) S.modes[f] = await ring.mode(f);
+  let top = 0; const seen = {}, now = () => Math.floor(Date.now() / 1000);
+  const { total } = await ring.drain(cfg.cursor, async (events, next, left, sum) => {
+    for (const e of events) { seen[e.tag] = (seen[e.tag] || 0) + 1; top = Math.max(top, e.ds); }
+    await DB.tx(['events', 'anchors', 'meta'], 'readwrite', t => {
+      for (const e of events) {
+        t.objectStore('events').put({ pid: cfg.pid, ds: e.ds, tag: e.tag, h: hex(e.b) });
+        const u = decode(e.tag, e.b)?.unix;
+        if (u > 1.7e9 && u < now() + 86400) t.objectStore('anchors').put({ pid: cfg.pid, ds: e.ds, unix: u });
+      }
+      cfg.cursor = next; t.objectStore('meta').put(cfg, 'cfg');
+    });
+    say(`Reading the ring: ${sum} records, ${Math.ceil(left / 1024)} KB left…`);
+  });
+  if (total && !seen[0x42]) await DB.tx('anchors', 'readwrite', t => { t.objectStore('anchors').put({ pid: cfg.pid, ds: top, unix: now() }); });
+  cfg.last = now(); cfg.battery = S.info.battery; cfg.fw = S.info.fw; await DB.set('cfg', cfg);
+  log(`history: ${total} new. ${Object.entries(seen).map(([t, n]) => `0x${(+t).toString(16)}×${n}`).join(' ')}`);
+  await load();
+  return total ? `Synced. ${total} new records.` : 'Synced. Nothing new on the ring.';
+}
+const doSync = () => run('Syncing', async () => { S.live?.abort(); const ring = await connect(); await ring.login(unhex(S.cfg.key)); return sync(ring); });
+
+async function load() {
+  const { pid, cursor } = S.cfg;
+  const rows = await DB.all('events', pid, Math.max(0, cursor - 3.5 * 864000));
+  const clock = makeClock(await DB.all('anchors', pid));
+  S.data = analyse(rows.map(r => ({ ds: r.ds, tag: r.tag, b: unhex(r.h) })), clock);
+  await DB.tx('nights', 'readwrite', t => { for (const n of S.data.nights) t.objectStore('nights').put({ pid, ...n }); });
+  S.nights = (await DB.all('nights', pid)).sort((a, b) => b.end - a.end);
+}
+
+/* ---------- Live heart rate ---------- */
+async function toggleLive() {
+  if (S.live) { S.live.abort(); return; }
+  if (S.busy) return;
+  const ac = S.live = new AbortController(); S.bpm = null; render(); say('Starting. Wear the ring and keep your hand still…');
+  const last = [];
+  try {
+    const fresh = !S.ring, ring = await connect(); if (fresh) await ring.login(unhex(S.cfg.key));
+    const stop = setTimeout(() => { if (S.bpm === null) say('No pulse yet. The ring must be on your finger, sensors on the palm side.'); }, 25000);
+    await ring.live(b => { last.push(b.ibi); if (last.length > 5) last.shift(); if (S.bpm === null) say(''); S.bpm = Math.round(60000 / median(last)); center(S.bpm, 'bpm, live'); }, ac.signal);
+    clearTimeout(stop); say('');
+  } catch (e) { log(`failed: ${e.name}: ${e.message}`); say(HELP[e.name] || e.message, true); }
+  finally { S.live = null; S.bpm = null; render(); }
+}
+
+/* ---------- Files ---------- */
+function save(name, text, type = 'text/plain') { const a = el('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+async function copy(text, what) { try { await navigator.clipboard.writeText(text); say(`${what} copied.`); return true; } catch { say(`Could not copy the ${what.toLowerCase()}. Use the file instead.`, true); return false; } }
+const exportAll = () => run('Preparing the file', async () => {
+  const rows = await DB.all('events', S.cfg.pid), clock = makeClock(await DB.all('anchors', S.cfg.pid));
+  save(`ring-data-${dayId(Date.now() / 1000)}.csv`, 'time_utc,ring_time,type,bytes\n' + rows.map(r => { const t = clock(r.ds); return `${t ? new Date(t * 1000).toISOString() : ''},${r.ds},0x${r.tag.toString(16)},${r.h}`; }).join('\n'), 'text/csv');
+  return `${rows.length} records exported.`;
+});
+
+/* ---------- Drawing ---------- */
+const center = (big, small) => { const m = $('.mid'); if (m) { m.children[0].textContent = big; m.children[1].textContent = small; } };
+function dial() {
+  const now = Date.now() / 1000, pts = (S.data?.hr || []).filter(([t]) => t > now - 86400 && t <= now + 300);
+  const C = 220, R0 = 112, R1 = 184, lo = 40, hi = Math.max(120, Math.ceil(Math.max(0, ...pts.map(p => p[1])) / 20) * 20);
+  const ang = t => { const d = new Date(t * 1000); return ((d.getHours() * 60 + d.getMinutes()) / 1440) * 2 * Math.PI + Math.PI / 2; }; /* noon on top, midnight at the bottom */
+  const rad = v => R0 + (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo) * (R1 - R0);
+  const xy = (a, r) => [C + r * Math.cos(a), C + r * Math.sin(a)].map(n => n.toFixed(1));
+  const s = svg('svg', { viewBox: '0 0 440 440', role: 'img', 'aria-label': pts.length ? `Heart rate over the last 24 hours, from ${Math.round(Math.min(...pts.map(p => p[1])))} to ${Math.round(Math.max(...pts.map(p => p[1])))} bpm` : 'Heart rate over the last 24 hours, no data yet' });
+  s.append(svg('circle', { cx: C, cy: C, r: (R0 + R1) / 2, fill: 'none', stroke: 'var(--panel)', 'stroke-width': R1 - R0 + 16 }));
+  const marks = [];
+  for (let v = 60; v < hi; v += 40) { const r = rad(v), t = svg('text', { x: C, y: C - r + 4, 'text-anchor': 'middle', class: 'halo' }); t.textContent = v; s.append(svg('circle', { cx: C, cy: C, r, fill: 'none', stroke: 'var(--line)' })); marks.push(t); }
+  const n = S.nights[0];
+  if (n && n.end > now - 86400) {
+    const a = ang(n.start), b = ang(n.end), R = R1 + 14, big = (b - a + 2 * Math.PI) % (2 * Math.PI) > Math.PI ? 1 : 0;
+    s.append(svg('path', { d: `M${xy(a, R)}A${R} ${R} 0 ${big} 1 ${xy(b, R)}`, fill: 'none', stroke: 'var(--night)', 'stroke-width': 7, 'stroke-linecap': 'round' }));
+  }
+  let d = '', prev = 0;
+  for (const [t, v] of pts) { d += (t - prev > 1300 ? 'M' : 'L') + xy(ang(t), rad(v)); prev = t; }
+  if (d) s.append(svg('path', { d, fill: 'none', stroke: 'var(--pulse)', 'stroke-width': 2.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+  s.append(...marks);
+  const [x1, y1] = xy(ang(now), R0 - 6), [x2, y2] = xy(ang(now), R1 + 6); s.append(svg('line', { x1, y1, x2, y2, stroke: 'var(--ink)', 'stroke-width': 2 }));
+  for (const [h, x, y, anchor] of [['12', C, 13, 'middle'], ['18', 440, C + 5, 'end'], ['00', C, 438, 'middle'], ['06', 0, C + 5, 'start']]) { const t = svg('text', { x, y, 'text-anchor': anchor }); t.textContent = h; s.append(t); }
+  const dot = svg('circle', { r: 6, fill: 'var(--pulse)', stroke: 'var(--panel)', 'stroke-width': 2, visibility: 'hidden' }); s.append(dot);
+  const last = pts.at(-1), rest = () => { dot.setAttribute('visibility', 'hidden'); if (S.live) center(S.bpm ?? '–', S.bpm ? 'bpm, live' : 'waiting for a pulse'); else if (last) center(Math.round(last[1]), `bpm at ${clockText(last[0])}`); else center('–', 'no heart rate yet'); };
+  const touch = e => {
+    if (!pts.length || S.live) return; const b = s.getBoundingClientRect(), x = (e.clientX - b.left) / b.width * 440 - C, y = (e.clientY - b.top) / b.height * 440 - C;
+    if (Math.hypot(x, y) < 80) return rest();
+    const a = Math.atan2(y, x); let best, gap = 9; for (const p of pts) { const g = Math.abs(((ang(p[0]) - a + 5 * Math.PI) % (2 * Math.PI)) - Math.PI); if (g < gap) { gap = g; best = p; } }
+    const [px, py] = xy(ang(best[0]), rad(best[1])); dot.setAttribute('cx', px); dot.setAttribute('cy', py); dot.setAttribute('visibility', 'visible'); center(Math.round(best[1]), `bpm at ${clockText(best[0])}`);
+  };
+  s.addEventListener('pointermove', touch); s.addEventListener('pointerdown', touch); s.addEventListener('pointerleave', rest);
+  const hours = new Map(); for (const [t, v] of pts) { const h = Math.floor(t / 3600) * 3600; if (!hours.has(h)) hours.set(h, []); hours.get(h).push(v); }
+  const box = el('div', {}, el('div', { class: 'dial' + (S.live ? ' live' : '') }, s, el('div', { class: 'mid' }, el('b'), el('span'))),
+    el('div', { class: 'center' }, el('button', { onclick: toggleLive, disabled: !!S.busy }, S.live ? 'Stop measuring' : 'Measure heart rate now')),
+    pts.length ? el('details', {}, el('summary', { class: 'small' }, 'Heart rate by hour'), el('div', { class: 'scroll' }, el('table', {}, el('tr', {}, ['Hour', 'Lowest', 'Typical', 'Highest'].map(h => el('th', {}, h))), [...hours].map(([h, v]) => el('tr', {}, el('td', {}, clockText(h)), [Math.min(...v), median(v), Math.max(...v)].map(x => el('td', {}, num(x)))))))) : null);
+  queueMicrotask(rest); return box;
+}
+function night() {
+  const n = S.nights[0], box = el('div', {});
+  if (!n) { box.append(el('h2', {}, 'No night recorded yet'), el('p', { class: 'mute' }, 'Wear the ring to bed, then sync in the morning. Heart rate should appear after the ring has been on your finger for a few minutes and you sync again.')); return box; }
+  const rows = [['Lowest heart rate', num(n.low), 'bpm'], ['Average heart rate', num(n.avg), 'bpm'], ['Heart rate variability', num(n.hrv), 'ms'], ['Breathing', num(n.breath, 1), 'per min'], ['Skin temperature', num(n.temp, 1), '°C'], ['Blood oxygen, estimate', num(n.spo2), '%']];
+  box.append(el('h2', {}, `Night to ${dateText(n.end)}`), el('p', { class: 'big' }, span(n.end - n.start)), el('p', { class: 'mute' }, `In bed ${clockText(n.start)} to ${clockText(n.end)}${n.source === 'estimate' ? ', estimated from sleep readings' : ''}`),
+    el('dl', {}, rows.map(([a, v, u]) => el('div', {}, el('dt', {}, a), el('dd', {}, v === null ? 'No data' : `${v} ${u}`)))));
+  const mid = new Date(); mid.setHours(0, 0, 0, 0); const met = S.data?.met.filter(([t]) => t * 1000 >= +mid) || [];
+  if (met.length) box.append(el('dl', {}, el('div', {}, el('dt', {}, 'Active today'), el('dd', {}, `${met.filter(m => m[1] >= 3).length} min`))));
+  return box;
+}
+function setup() {
+  const can = DEMO || navigator.bluetooth, d = S.draft, at = S.step;
+  const keyBox = el('input', { class: 'key', 'aria-label': 'Ring key', placeholder: '32 characters', autocomplete: 'off', spellcheck: 'false' });
+  return el('div', {}, el('h1', {}, 'Set up your ring'),
+    can ? el('p', { class: 'mute' }, 'Everything stays in this browser. The page cannot send data anywhere.') : el('p', {}, 'This browser cannot use Bluetooth. Open this page in Chrome on your Android tablet or phone. On an iPhone you can only look around with demo data.'),
+    el('ol', { class: 'steps' },
+      el('li', { class: at > 1 ? 'done' : '' }, el('h3', {}, 'Connect'), el('p', { class: 'mute' }, 'Put the ring on its charger next to this device. Turn on Bluetooth and Location. Accept the pairing request if Android shows one.'),
+        el('div', { class: 'row' }, el('button', { class: at === 1 ? 'main' : '', onclick: () => { S.showAll = false; setupConnect(); }, disabled: !can || !!S.busy || at > 1 }, 'Connect ring'), at === 1 && el('button', { class: 'plain', disabled: !can || !!S.busy, onclick: () => { S.showAll = true; S.device = null; setupConnect(); } }, 'Show all Bluetooth devices'))),
+      el('li', { class: at < 2 ? 'wait' : S.saved ? 'done' : '' }, el('h3', {}, 'Save your ring key'), el('p', { class: 'mute' }, 'This key unlocks your ring. If you lose it, you have to factory reset the ring. Keep the file private.'),
+        el('div', { class: 'row' }, el('button', { class: at === 2 && !S.saved ? 'main' : '', disabled: at < 2, onclick: () => { save('ring-key.txt', d.key + '\n'); S.saved = true; render(); } }, 'Save key file'), el('button', { disabled: at < 2, onclick: async () => { if (await copy(d.key, 'Key')) { S.saved = true; render(); } } }, 'Copy key'))),
+      el('li', { class: at < 2 || !S.saved ? 'wait' : '' }, el('h3', {}, 'Install the key'), el('p', { class: 'mute' }, 'Only works on a new or factory reset ring. Afterwards the Oura app cannot use the ring until you factory reset it.'),
+        el('div', { class: 'row' }, el('button', { class: S.saved ? 'main' : '', disabled: at < 2 || !S.saved || !!S.busy, onclick: setupInstall }, 'Install key and sync')))),
+    el('details', {}, el('summary', {}, 'Use a key I already have'), el('div', { class: 'row' }, keyBox, el('button', { disabled: !can || !!S.busy, onclick: () => useKey(keyBox.value) }, 'Connect with this key'))),
+    !DEMO && el('button', { class: 'plain', onclick: () => { location.hash = '#demo'; location.reload(); } }, 'Look around with demo data'), logBox());
+}
+const logBox = () => el('details', {}, el('summary', {}, 'Connection log'), el('p', { class: 'mute small' }, 'Has no key, serial number or health values, so it is safe to share when something fails.'), el('pre', { id: 'log' }, lines.join('\n')), el('button', { onclick: () => copy(lines.join('\n'), 'Log') }, 'Copy log'));
+function home() {
+  const c = S.cfg, names = { [F.DAY_HR]: 'Heart rate during the day', [F.SPO2]: 'Blood oxygen at night', [F.REST_HR]: 'Resting heart rate' };
+  return el('div', {},
+    el('header', {}, el('div', {}, el('h1', {}, 'Ring'), el('p', { class: 'mute' }, [c.battery != null && `Battery ${c.battery}%`, c.last ? `synced ${dateText(c.last)}, ${clockText(c.last)}` : 'not synced yet'].filter(Boolean).join(', '))),
+      el('button', { class: 'main', onclick: doSync, disabled: !!S.busy || !!S.live }, S.ring ? 'Sync now' : 'Connect and sync')),
+    el('div', { class: 'top' }, dial(), night()),
+    S.nights.length > 1 && el('section', {}, el('h2', {}, 'Earlier nights'), el('div', { class: 'scroll' }, el('table', {}, el('tr', {}, ['Night to', 'In bed', 'Lowest', 'Variability', 'Temp'].map(h => el('th', {}, h))),
+      S.nights.slice(1, 31).map(n => el('tr', {}, el('td', {}, dateText(n.end)), el('td', {}, span(n.end - n.start)), el('td', {}, n.low === null ? '–' : `${num(n.low)} bpm`), el('td', {}, n.hrv === null ? '–' : `${num(n.hrv)} ms`), el('td', {}, n.temp === null ? '–' : `${num(n.temp, 1)} °C`)))))),
+    el('section', {}, el('h2', {}, 'Your ring'),
+      S.ring ? Object.entries(names).map(([f, n]) => el('label', { class: 'sw' }, n, el('input', { type: 'checkbox', checked: !!S.modes[f], disabled: S.modes[f] == null || !!S.busy || !!S.live, onchange: e => { const on = e.target.checked; run('Changing the sensor', async () => { const r = await S.ring.setMode(+f, on ? 1 : 0); S.modes[f] = await S.ring.mode(+f); if (r) throw new Error(`The ring refused the change (status ${r}).`); return `${n}: ${on ? 'on' : 'off'}.`; }); } }))) : el('p', { class: 'mute' }, 'Connect to change which sensors run.'),
+      el('div', { class: 'row', style: 'margin-top:16px' }, el('button', { onclick: () => save('ring-key.txt', c.key + '\n') }, 'Save key file'), el('button', { onclick: exportAll, disabled: !!S.busy }, 'Export all data'),
+        el('button', { class: 'plain', disabled: !!S.busy, onclick: async () => { if (confirm('Delete the ring key and all data from this browser? Without your saved key file you would have to factory reset the ring.')) { S.link?.close(); try { await DB.wipe(); location.reload(); } catch (e) { say(e.message, true); } } } }, 'Delete everything here')),
+      el('p', { class: 'mute small', style: 'margin-top:12px' }, `Firmware ${c.fw || 'unknown'}. Not a medical device. Ring protocol from open_oura, MIT licence, © 2026 Thomas Marchand. Not affiliated with Oura.`), logBox()));
+}
+function render() {
+  const open = [...document.querySelectorAll('details')].map(d => d.open), typed = $('input.key')?.value;
+  $('#app').replaceChildren(S.cfg ? home() : setup());
+  document.querySelectorAll('details').forEach((d, i) => { d.open = !!open[i]; }); if (typed && $('input.key')) $('input.key').value = typed;
+}
+
+(async () => {
+  if (DEMO) $('#demo').hidden = false;
+  $('#leave').addEventListener('click', () => { location.hash = ''; location.reload(); });
+  try {
+    if (DEMO) await DB.wipe().catch(() => {});
+    S.cfg = await DB.get('cfg') || null; S.draft = await DB.get('draft') || null;
+    if (DEMO && !new URLSearchParams(location.search).has('setup')) { await adopt({ pid: Date.now(), key: '00112233445566778899aabbccddeeff' }); render(); S.link = new SimRing({ key: unhex(S.cfg.key) }); await doSync(); return; }
+    if (S.cfg) await load();
+  } catch (e) { say(`Saved data could not be opened: ${e.message}`, true); }
+  render();
+})();
+</script>
+<!-- Ring protocol ported from open_oura. MIT License.
+MIT License
+
+Copyright (c) 2026 Thomas Marchand
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+</body>
+</html>
