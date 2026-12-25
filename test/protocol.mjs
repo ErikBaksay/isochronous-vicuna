@@ -1,5 +1,5 @@
 import fs from 'fs'; import assert from 'assert'; import vm from 'vm';
-const src = ['core','sim'].map(f => fs.readFileSync(new URL(`../src/${f}.js`, import.meta.url),'utf8')).join('') + ';({SimRing,Ring,Bundles,parseMany,decode,answerChallenge,REQ,hex,unhex,validateBatch,parseLive,makeClock,analyse,le,F,toCsv,fromCsv,stepsPerMinute,estimateStages})';
+const src = ['core','sim'].map(f => fs.readFileSync(new URL(`../src/${f}.js`, import.meta.url),'utf8')).join('') + ';({SCENES,SimRing,Ring,Bundles,parseMany,decode,answerChallenge,REQ,hex,unhex,validateBatch,parseLive,makeClock,analyse,le,F,toCsv,fromCsv,stepsPerMinute,estimateStages})';
 const M = vm.runInThisContext(src); const {hex,unhex,REQ}=M; let n=0; const eq=(a,b,m)=>{assert.deepStrictEqual(JSON.parse(JSON.stringify(a)),b,m);n++};
 // vectors from open_oura's own tests
 eq(hex(await M.answerChallenge(unhex('4431967d8bacc2659743142b68391d9a'),unhex('0e2d6a0a08c99b4365f458e6e97382'))),'a38a8772d3acb6db5c2b516dd56987c8');
@@ -48,5 +48,14 @@ eq([1,1.5,3,20].map(M.stepsPerMinute),[0,0,100,172]);
   const day=864000, two=[...M.toCsv([{ds:5,tag:0x43,h:'aa'},{ds:9*day,tag:0x43,h:'bb'}],ds=>1.7e9+ds/10),...M.toCsv([{ds:7,tag:0x43,h:'cc'}],ds=>1.71e9+ds/10),'broken,line'];
   const p=M.fromCsv(['time_utc,ring_time,type,bytes',...two].join('\n')); eq([p.bad,p.parts.map(x=>x.rows.length)],[1,[2,1]]);
   assert.throws(()=>M.fromCsv('a,b,c\n1,2,3')); n++;
+}
+// every demo scenario makes sense at any time of day, and none shows anything from the future
+const Real=Date; for (const h of [.2,3,7,12,23.9]) for (const scene of Object.keys(M.SCENES)) {
+  const at=new Real(2026,2,18).getTime()+h*36e5; globalThis.Date=class extends Real{constructor(...a){a.length?super(...a):super(at)} static now(){return at}};
+  try {
+    const sim=new M.SimRing({scene,nights:14}), r=M.analyse(sim.events,ds=>sim.t0+ds/10), what=`${scene} at ${h}`;
+    assert(sim.events.length>50&&sim.events.every(e=>sim.t0+e.ds/10<=at/1000+1),what); assert(r.nights.every(x=>x.end<=at/1000&&x.low>35&&x.low<90),what);
+    assert(scene==='first'?!r.nights.length:r.nights.length>=(scene==='gaps'?4:12),`${what}: ${r.nights.length} nights`); assert(h<12||scene==='first'||r.nights.some(x=>x.end>at/1000-86400),what); n++;
+  } finally { globalThis.Date=Real; }
 }
 console.log(n,'checks passed');

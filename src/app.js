@@ -1,5 +1,6 @@
 /* ---------- App ---------- */
-const DEMO = location.hash === '#demo';
+/* #demo opens the demo, #demo=sick a certain scenario. The demo has its own storage and never touches the real one. */
+const DEMO = location.hash.startsWith('#demo'), SCENE = Object.hasOwn(SCENES, location.hash.slice(6)) ? location.hash.slice(6) : 'steady', DEMO_NIGHTS = 14;
 const $ = s => document.querySelector(s);
 const el = (t, a = {}, ...kids) => {
   const n = document.createElement(t);
@@ -105,7 +106,7 @@ async function run(name, fn) {
 async function connect() {
   if (S.ring) return S.ring;
   let link;
-  if (DEMO) { link = S.link; if (!link) { link = new SimRing({ key: S.cfg && unhex(S.cfg.key), delay: 5, ext: true, nights: 40 }); link.modes = { 2: 1, 4: 1, 8: 1 }; } }
+  if (DEMO) { link = S.link; if (!link) { link = new SimRing({ key: S.cfg && unhex(S.cfg.key), delay: 5, ext: true, scene: SCENE, nights: SCENES[SCENE].nights ?? DEMO_NIGHTS }); if (S.cfg) link.modes = { 2: 1, 4: 1, 8: 1 }; } }
   else {
     if (!S.device) {
       S.device = await pickRing(S.showAll);
@@ -142,6 +143,31 @@ function useKey(text) {
   if (k.length !== 32) return say('A ring key has 32 characters, 0 to 9 and a to f.', true);
   run('Checking the key', async () => { const ring = await connect(); await ring.login(unhex(k)); await adopt({ pid: Date.now(), key: k }); return sync(ring); });
 }
+
+/* ---------- Demo ---------- */
+async function startDemo() {
+  await DB.wipe().catch(() => {}); if (SCENE === 'new') { S.tab = 'Settings'; return; }
+  say('Preparing the demo…'); await sleep(30);
+  /* The simulated ring sends two weeks. The rest of the year is worked out here, which is much quicker. */
+  if (!SCENES[SCENE].nights) {
+    const old = new SimRing({ scene: SCENE, nights: 365, history: false }), nights = [], days = {};
+    for (let a = -364; a <= -DEMO_NIGHTS; a += 30) {
+      const r = analyse(old.fake(a, Math.min(a + 29, -DEMO_NIGHTS)), ds => old.t0 + ds / 10);
+      nights.push(...r.nights); for (const [id, d] of r.days) days[id] = { pid: 1, ...d };
+      await sleep(0);
+    }
+    await DB.tx('nights', 'readwrite', t => { for (const n of nights) t.objectStore('nights').put({ pid: 1, ...n }); });
+    await DB.set('days', days); S.pids = [1];
+  }
+  await adopt({ pid: Date.now(), key: '00112233445566778899aabbccddeeff' });
+  const ring = await connect(); await ring.login(unhex(S.cfg.key)); say(await sync(ring));
+}
+const openDemo = (id = 'steady') => { if (DEMO) location.replace(`#demo=${id}`); else location.hash = `demo=${id}`; };
+const leaveDemo = () => { location.hash = ''; };
+const demoBox = () => el('section', { class: 'scenes' }, el('h2', {}, 'Demo'), el('p', {}, DEMO ? 'Made-up data. Choose what to look at.' : 'The whole app with made-up data. No ring needed, and your own data stays as it is.'),
+  !DEMO && black('Open demo', () => openDemo(), { disabled: !!S.busy }), !DEMO && el('p', { class: 'pick' }, 'Or pick a scenario:'),
+  el('div', { class: 'list' }, Object.entries(SCENES).map(([id, s]) => { const on = DEMO && id === SCENE; return el('button', { class: 'item', onclick: () => on ? open('Today') : openDemo(id), disabled: !!S.busy, ...(on ? { 'aria-current': 'true' } : {}) }, el('b', {}, s.name), el('span', { class: 'note' }, on ? 'Showing now' : s.note)); })),
+  DEMO && line2('Leave demo', leaveDemo));
 
 /* ---------- Sync ---------- */
 async function sync(ring) {
@@ -216,12 +242,13 @@ async function live() {
 }
 
 /* ---------- Files ---------- */
+const KEY_FILE = DEMO ? 'demo-key.txt' : 'ring-key.txt';
 function save(name, text, type = 'text/plain') { const a = el('a', { href: URL.createObjectURL(new Blob([].concat(text), { type })), download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
 async function copy(text, what) { try { await navigator.clipboard.writeText(text); say(`${what} copied.`); return true; } catch { say(`Could not copy the ${what.toLowerCase()}. Use the file instead.`, true); return false; } }
 const exportAll = () => run('Preparing the file', async () => {
   const out = [CSV_HEAD + '\n']; let n = 0;
   for (const pid of S.pids) { const rows = await DB.all('events', pid); if (rows.length) out.push(toCsv(rows, makeClock(await DB.all('anchors', pid))).join('\n') + '\n'); n += rows.length; }
-  save(`ring-data-${dayId(Date.now() / 1000)}.csv`, out, 'text/csv');
+  save(`${DEMO ? 'demo' : 'ring'}-data-${dayId(Date.now() / 1000)}.csv`, out, 'text/csv');
   return `${n} records exported.`;
 });
 const importFile = () => { const f = el('input', { type: 'file', accept: '.csv,text/csv,text/plain', id: 'file', hidden: true }); f.addEventListener('change', () => { if (f.files[0]) importAll(f.files[0]); f.remove(); }); $('#file')?.remove(); document.body.append(f); f.click(); };
@@ -245,7 +272,7 @@ const importAll = file => run('Reading the file', async () => {
   return `${n} records imported.${bad ? ` ${bad} unreadable lines were left out.` : ''}`;
 });
 /* ---------- Screens ---------- */
-const TABS = ['Today', 'Sleep', 'Trends', 'Ring'];
+const TABS = ['Today', 'Sleep', 'Trends', 'Settings'];
 /* Per measure: name, digits, unit, and how far from your usual still counts as usual. */
 const KEYS = { low: ['Lowest pulse', 0, '', 2], avg: ['Heart rate', 0, ' bpm', 2], hrv: ['Variability', 0, ' ms', 4], breath: ['Breathing', 1, '', .4], temp: ['Skin', 1, ' °C', .2], spo2: ['Oxygen', 0, '%', 1] };
 const show = (k, v) => v == null ? 'No data' : num(v, KEYS[k][1]) + KEYS[k][2];
@@ -297,7 +324,14 @@ function empty(name, big, text) {
   return page(`${name} cover`, { top: [el('span', {}, name), null], head: [title(big), el('p', { class: 'lead' }, text)], art: METAL.picture(`empty/${name}`, 'Liquid metal', METAL.pool(w, h, name, 7, wide)), rest: null });
 }
 
+/* Nothing set up yet: the whole app can be opened, and this page says where to begin. */
+function welcome() {
+  const can = DEMO || navigator.bluetooth, p = empty('Today', 'No ring', 'Set up your ring, or open the demo and see the whole app with made-up data.');
+  const a = [(can ? black : line2)('Set up ring', () => open('Settings'), { class: can ? 'btn big' : 'btn ghost big' }), !DEMO && (can ? line2 : black)('Open demo', () => openDemo(), { class: can ? 'btn ghost big' : 'btn big' })];
+  p.querySelector('.rest').append(...(can ? a : a.reverse()).filter(Boolean)); return p;
+}
 function todayScreen() {
+  if (!S.cfg && !S.nights.length) return welcome();
   const { W, H, wide } = view(), n = S.nights[0], w = wide ? Math.round(W * .54) : W, h = wide ? H : Math.round(Math.min(W * 1.256, H * .58, 640)), inner = wide ? W - w - 64 : W - (W >= 600 ? 64 : 48);
   const now = Date.now() / 1000, recent = S.hr.filter(([t]) => t > now - 86400 && t < now + 600), last = S.hr.at(-1), day = S.days[today()], ringText = S.cfg?.battery != null && `Ring ${S.cfg.battery}%`;
   const art = METAL.picture(`today/${n?.day || 'none'}`, 'A pool of liquid metal, larger after a longer night', METAL.pool(w, h, n?.day || 'first', n ? (n.end - n.start) / 3600 : 6.5, wide));
@@ -383,7 +417,7 @@ function trendsScreen() {
 const logBox = () => fold('Connection log', el('p', { class: 'small' }, 'Has no key, serial number or health values, so it is safe to share when something fails.'), el('pre', { id: 'log' }, lines.join('\n')), line2('Copy log', () => copy(lines.join('\n'), 'Log'), { disabled: false }));
 const ringArt = () => { const { W, H, wide } = view(), w = wide ? Math.round(W * .54) : W, h = wide ? H : Math.round(Math.min(W * .82, H * .42)); return METAL.picture('ring', 'A ring of liquid metal', METAL.ring(w, h)); };
 const legal = () => el('p', { class: 'small' }, `${S.cfg?.fw ? `Firmware ${S.cfg.fw}. ` : ''}Not a medical device. Not affiliated with Oura. Ring protocol from open_oura, MIT licence, © 2026 Thomas Marchand. Typeface Archivo, Open Font License.`);
-const wipe = async () => { if (!confirm('Delete the ring key and all data from this browser? Without your saved key file you would have to factory reset the ring.')) return; S.link?.close(); try { await DB.wipe(); location.reload(); } catch (e) { say(e.message, true); } };
+const wipe = async () => { if (!confirm(DEMO ? 'Delete the demo data? The demo then starts again.' : 'Delete the ring key and all data from this browser? Without your saved key file you would have to factory reset the ring.')) return; S.link?.close(); try { await DB.wipe(); location.reload(); } catch (e) { say(e.message, true); } };
 const installButton = () => S.install && line2('Install app', async () => { const p = S.install; S.install = null; await p.prompt(); render(); });
 
 function setupScreen() {
@@ -391,16 +425,15 @@ function setupScreen() {
   const keyBox = el('input', { class: 'key', 'aria-label': 'Ring key', placeholder: '32 characters', autocomplete: 'off', spellcheck: 'false' });
   const step = (cls, name, text, ...kids) => el('li', { class: cls }, el('h2', {}, name), el('p', {}, text), el('div', { class: 'buttons' }, kids));
   return page('Ring cover', {
-    top: [el('span', {}, 'Your ring'), null], head: [title('Set up'), el('p', { class: 'lead' }, can ? 'Everything stays in this browser. The page cannot send data anywhere.' : 'This browser cannot use Bluetooth. Open this page in Chrome on your Android tablet or phone. On an iPhone you can only look around with demo data.')], art: ringArt(),
-    rest: [el('ol', { class: 'steps' },
+    top: [el('span', {}, 'Settings'), null], head: [title('Set up'), el('p', { class: 'lead' }, can ? 'Everything stays in this browser. The page cannot send data anywhere.' : 'This browser cannot use Bluetooth, so it cannot reach the ring. Chrome on an Android tablet or phone can. The demo and Import data work here too.')], art: ringArt(),
+    rest: [!can && demoBox(), el('ol', { class: 'steps' },
       step(at > 1 ? 'done' : '', 'Connect', 'Put the ring on its charger next to this device. Turn on Bluetooth and Location. Accept the pairing request if Android shows one.',
         (at === 1 ? black : line2)('Connect ring', () => { S.showAll = false; setupConnect(); }, { disabled: !can || !!S.busy || at > 1 }), at === 1 && line2('Show all Bluetooth devices', () => { S.showAll = true; S.device = null; setupConnect(); }, { disabled: !can || !!S.busy })),
       step(at < 2 ? 'wait' : S.saved ? 'done' : '', 'Save your ring key', 'This key unlocks your ring. If you lose it, you have to factory reset the ring. Keep the file private.',
-        (at === 2 && !S.saved ? black : line2)('Save key file', () => { save('ring-key.txt', d.key + '\n'); S.saved = true; render(); }, { disabled: at < 2 }), line2('Copy key', async () => { if (await copy(d.key, 'Key')) { S.saved = true; render(); } }, { disabled: at < 2 })),
+        (at === 2 && !S.saved ? black : line2)('Save key file', () => { save(KEY_FILE, d.key + '\n'); S.saved = true; render(); }, { disabled: at < 2 }), line2('Copy key', async () => { if (await copy(d.key, 'Key')) { S.saved = true; render(); } }, { disabled: at < 2 })),
       step(at < 2 || !S.saved ? 'wait' : '', 'Install the key', 'Only works on a new or factory reset ring. Afterwards the Oura app cannot use the ring until you factory reset it.',
         (S.saved ? black : line2)('Install key and sync', setupInstall, { disabled: at < 2 || !S.saved || !!S.busy }))),
-    fold('Use a key I already have', el('div', { class: 'buttons' }, keyBox, line2('Connect with this key', () => useKey(keyBox.value), { disabled: !can || !!S.busy }))), logBox(),
-    el('div', { class: 'grid' }, line2('Import data', importFile), !DEMO && line2('Look around', () => { location.hash = '#demo'; location.reload(); }, { 'aria-label': 'Look around with demo data' }), installButton()), legal()],
+    fold('Use a key I already have', el('div', { class: 'buttons' }, keyBox, line2('Connect with this key', () => useKey(keyBox.value), { disabled: !can || !!S.busy }))), logBox(), el('div', { class: 'grid' }, line2('Import data', importFile), installButton()), can && demoBox(), legal()],
   });
 }
 function ringScreen() {
@@ -408,17 +441,17 @@ function ringScreen() {
   const c = S.cfg, names = { [F.DAY_HR]: 'Heart rate during the day', [F.SPO2]: 'Blood oxygen at night', [F.REST_HR]: 'Resting heart rate' };
   const flip = (f, name) => el('label', { class: 'item sw' }, el('span', {}, name), el('input', { type: 'checkbox', role: 'switch', checked: !!S.modes[f], disabled: S.modes[f] == null || !!S.busy, onchange: e => { const on = e.target.checked; run('Changing the sensor', async () => { const r = await S.ring.setMode(+f, on ? 1 : 0); S.modes[f] = await S.ring.mode(+f); if (r) throw new Error(`The ring refused the change (status ${r}).`); return `${name}: ${on ? 'on' : 'off'}.`; }); } }));
   return page('Ring cover', {
-    top: [el('span', {}, 'Your ring'), null], head: [title(c.battery != null ? `${c.battery}%` : 'Ring'), under(c.battery != null ? 'Battery' : '', c.last ? `Synced ${dayId(c.last) === today() ? 'today' : dateText(c.last)}, ${clockText(c.last)}` : 'Not synced yet')], art: ringArt(),
-    rest: [black(S.ring ? 'Sync now' : 'Connect and sync', doSync, { class: 'btn big' }), S.ring ? el('div', { class: 'switches' }, Object.entries(names).map(([f, n]) => flip(f, n))) : el('p', { class: 'lead' }, 'Connect to change which sensors run.'),
-      el('div', { class: 'grid' }, line2('Export data', exportAll), line2('Import data', importFile), line2('Save key file', () => save('ring-key.txt', c.key + '\n')), installButton(), line2('Delete everything', wipe)), logBox(), legal()],
+    top: [el('span', {}, 'Settings'), null], head: [title(c.battery != null ? `${c.battery}%` : 'Ring'), under(c.battery != null ? 'Battery' : '', c.last ? `Synced ${dayId(c.last) === today() ? 'today' : dateText(c.last)}, ${clockText(c.last)}` : 'Not synced yet')], art: ringArt(),
+    rest: [DEMO && demoBox(), black(S.ring ? 'Sync now' : 'Connect and sync', doSync, { class: 'btn big' }), S.ring ? el('div', { class: 'switches' }, Object.entries(names).map(([f, n]) => flip(f, n))) : el('p', { class: 'lead' }, 'Connect to change which sensors run.'),
+      el('div', { class: 'grid' }, line2('Export data', exportAll), line2('Import data', importFile), line2('Save key file', () => save(KEY_FILE, c.key + '\n')), installButton(), line2('Delete everything', wipe)), !DEMO && demoBox(), logBox(), legal()],
   });
 }
 
 function open(tab) { S.tab = tab; render(); scrollTo(0, 0); }
 function render() {
-  const typed = $('input.key')?.value, mark = n => n && n !== document.body && (n.getAttribute('aria-label') || n.textContent), was = mark(document.activeElement), full = S.cfg || S.nights.length;
-  const nav = $('nav'); nav.hidden = !full; $('#msg').classList.toggle('high', !full); nav.replaceChildren(...TABS.map(t => el('button', { onclick: () => { if (t === 'Sleep' && S.tab !== 'Sleep') S.at = 0; open(t); }, ...(t === S.tab ? { 'aria-current': 'page' } : {}) }, t)));
-  $('#app').replaceChildren(!full ? setupScreen() : { Today: todayScreen, Sleep: sleepScreen, Trends: trendsScreen, Ring: ringScreen }[S.tab]());
+  const typed = $('input.key')?.value, mark = n => n && n !== document.body && (n.getAttribute('aria-label') || n.textContent), was = mark(document.activeElement);
+  const nav = $('nav'); nav.hidden = false; $('#msg').classList.toggle('high', !S.cfg && S.tab === 'Settings'); nav.replaceChildren(...TABS.map(t => el('button', { onclick: () => { if (t === 'Sleep' && S.tab !== 'Sleep') S.at = 0; open(t); }, ...(t === S.tab ? { 'aria-current': 'page' } : {}) }, t)));
+  $('#app').replaceChildren({ Today: todayScreen, Sleep: sleepScreen, Trends: trendsScreen, Settings: ringScreen }[S.tab]());
   if (typed && $('input.key')) $('input.key').value = typed;
   if (was) [...document.querySelectorAll('main button, main input, nav button')].find(n => mark(n) === was)?.focus({ preventScroll: true });
 }
@@ -428,21 +461,21 @@ const ANALYSIS = 2; /* Raise this when analyse() changes: stored nights are then
 let seenW = 0, seenH = 0, later;
 addEventListener('resize', () => { clearTimeout(later); later = setTimeout(() => { const { W, H } = view(); if (W === seenW && Math.abs(H - seenH) < 130) return; seenW = W; seenH = H; if (!S.live) render(); }, 200); });
 addEventListener('popstate', () => S.live?.abort());
+addEventListener('hashchange', () => location.reload());
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); S.install = e; if (!S.live) render(); });
 if (location.protocol.startsWith('http')) navigator.serviceWorker?.register('sw.js').catch(e => log(`offline copy: ${e.message}`));
 
 (async () => {
   ({ W: seenW, H: seenH } = view());
-  if (DEMO) $('#demo').hidden = false;
-  $('#leave').addEventListener('click', () => { location.hash = ''; location.reload(); });
+  if (DEMO) { $('#demo').hidden = false; $('#demo span').textContent = `Demo: ${SCENES[SCENE].name}. Made-up data.`; }
+  $('#leave').addEventListener('click', leaveDemo);
   try {
-    if (DEMO) await DB.wipe().catch(() => {});
+    if (DEMO) { await startDemo(); render(); return; }
     S.cfg = await DB.get('cfg') || null; S.draft = await DB.get('draft') || null; S.pids = await DB.get('pids') || (S.cfg ? [S.cfg.pid] : []);
-    if (DEMO && !new URLSearchParams(location.search).has('setup')) { await adopt({ pid: Date.now(), key: '00112233445566778899aabbccddeeff' }); await doSync(); return; }
     if (S.pids.length) {
       if (await DB.get('analysis') !== ANALYSIS) { say('Working out your nights…'); for (const p of S.pids) await digest(p, 0); await DB.set('pids', S.pids); await DB.set('analysis', ANALYSIS); say(''); }
       await load();
     } else await DB.set('analysis', ANALYSIS);
-  } catch (e) { say(`Saved data could not be opened: ${e.message}`, true); }
+  } catch (e) { say(DEMO ? `The demo could not start: ${e.message}` : `Saved data could not be opened: ${e.message}`, true); }
   render();
 })();

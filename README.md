@@ -4,7 +4,11 @@ A web app for the Oura Ring 4 that talks to the ring directly over Bluetooth. No
 
 Today, sleep, trends over a week, month and year, live pulse, export and import. It can be installed like an app and then opens offline.
 
-Needs Chrome on Android (or desktop Chrome with Bluetooth). iPhone browsers have no Web Bluetooth; there you can open the demo only.
+Needs Chrome on Android (or desktop Chrome with Bluetooth). Safari and Chrome on iPhone have no Web Bluetooth; the demo works there too.
+
+## Demo
+
+Settings, Open demo: the whole app with made-up data, no ring needed. Seven scenarios: steady sleeper, short nights, sick days, hard training, patchy data, first day, new ring. Your own data stays untouched. [Open it directly](https://erikbaksay.github.io/isochronous-vicuna/#demo).
 
 ## Use
 
@@ -22,9 +26,9 @@ Sleep stages, time asleep, steps and oxygen are estimates.
 
     python3 build.py          # joins src/ into index.html
     node test/protocol.mjs    # protocol tests, no browser needed
-    python3 test/ui.py        # every screen in Chrome with a fake ring; `demo` or `ring` runs one half
+    python3 test/ui.py        # every screen in Chrome with a fake ring; `demo`, `scenes` or `ring` runs one part
 
-Edit `src/`, never `index.html`. Add `#demo` to the address for made-up data. How it works: [docs/handoff.md](docs/handoff.md).
+Edit `src/`, never `index.html`. Add `#demo` to the address for the demo, `#demo=sick` for one scenario (ids in `SCENES`, `src/sim.js`). How it works: [docs/handoff.md](docs/handoff.md).
 
 ## Credits
 

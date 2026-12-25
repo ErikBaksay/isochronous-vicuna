@@ -21,7 +21,7 @@ html=f'''<!DOCTYPE html>
 {r('src/style.css').replace('ARCHIVO',font)}</style>
 </head>
 <body>
-<div class="demo" id="demo" hidden><span>Demo with made-up data. No ring is connected.</span><button id="leave">Leave demo</button></div>
+<div class="demo" id="demo" hidden><span></span><button id="leave">Leave demo</button></div>
 <main id="app"></main>
 <nav aria-label="Main" hidden></nav>
 <div id="msg" role="status" aria-live="polite"></div>

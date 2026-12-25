@@ -1,6 +1,6 @@
 # Handoff: isochronous-vicuna
 
-State on 25 December 2026: the full app is built in the Mercury design. A real Ring 4 (firmware 2.9.9) connects, pairs, takes the key, syncs and measures live pulse. **No real night has been recorded yet**, so everything about sleep is only checked against the simulated ring.
+State on 25 December 2026: the full app is built in the Mercury design, with a demo that runs without a ring. A real Ring 4 (firmware 2.9.9) connects, pairs, takes the key, syncs and measures live pulse. **No real night has been recorded yet**, so everything about sleep is only checked against the simulated ring.
 
 ## Goal
 
@@ -17,7 +17,7 @@ Use an Oura Ring 4 without the Oura app, account or subscription. Own app, maxim
 | Mercury design: liquid chrome on pale grey, one big number, quiet data | Chosen by the owner. No dials, no toy look, no chart walls. Metal is drawn from the data, not from pictures. |
 | No reset or firmware commands in the code | A bug must not be able to erase or break the ring. |
 
-Target devices: Galaxy Tab S5e (Android 11) and an Android phone. An iPhone can only show the demo.
+Target devices: Galaxy Tab S5e (Android 11) and an Android phone. Safari and Chrome on iPhone can only show the demo. The Bluefy browser (App Store) has Web Bluetooth and lists the ring, but no connection has worked yet; it needs the ring's existing key.
 Possible later step: Angular + Capacitor APK, if background sync is needed. `src/core.js` has no UI code and can be reused.
 
 ## Files
@@ -25,7 +25,7 @@ Possible later step: Angular + Capacitor APK, if background sync is needed. `src
 | File | Content |
 |---|---|
 | `src/core.js` | Packets, login, history sync, decoding, nights, stages, steps, export file format. No DOM. |
-| `src/sim.js` | Simulated ring that speaks the same bytes. Used by demo and tests. |
+| `src/sim.js` | Simulated ring that speaks the same bytes, and the demo scenarios (`SCENES`). Used by demo and tests. |
 | `src/metal.js` | Draws the metal: still pictures on a canvas, moving metal for live pulse with WebGL. Falls back to a still. |
 | `src/app.js` | IndexedDB, Bluetooth link, screens, import and export. |
 | `src/style.css`, `src/archivo.woff2` | Mercury look and its typeface (Latin subset without diacritics). |
@@ -46,13 +46,19 @@ Possible later step: Angular + Capacitor APK, if background sync is needed. `src
 
 ## Data
 
-- IndexedDB `ring`, version 1: `meta` (key, bookmark, `pids`, `days`, `analysis`), `events` (raw bytes, never deleted), `anchors`, `nights`. The demo uses `ring-demo`, wiped on each load.
+- IndexedDB `ring`, version 1: `meta` (key, bookmark, `pids`, `days`, `analysis`), `events` (raw bytes, never deleted), `anchors`, `nights`. The demo uses `ring-demo`, wiped on each load; it never opens `ring`.
 - Raw bytes are kept, so new decoders work on old data without syncing again. Raise `ANALYSIS` in `src/app.js` when `analyse()` changes: stored nights are then worked out again on the next start.
 - `pid` is one ring set-up or one imported stretch. `pids` lists all of them; the screens merge them.
 - Import accepts only the app's own export. A jump in ring time (reboot) starts a new `pid`, so times stay right. Importing twice adds nothing.
 - `sw.js` loads the newest version first and uses the saved copy when offline or after 3 seconds. It only touches the app's own files.
 - The log never holds the key, nonce, serial number or health values. Keep it that way.
 - Repo and page are public: never commit ring keys, exports or screenshots with real data.
+
+## Demo
+
+- `#demo` or `#demo=<scenario>`; changing the address reloads the page. Entered and left in Settings.
+- The simulated ring syncs the last two weeks through the normal code. The rest of the year is worked out directly, which keeps the start short.
+- A scenario is one entry in `SCENES`: a function from the day to bedtime, pulse, temperature and so on. All values are made up; never base one on real readings.
 
 ## Estimates
 
