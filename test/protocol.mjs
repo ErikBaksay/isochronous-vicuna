@@ -1,5 +1,5 @@
 import fs from 'fs'; import assert from 'assert'; import vm from 'vm';
-const src = ['core','sim'].map(f => fs.readFileSync(new URL(`../src/${f}.js`, import.meta.url),'utf8')).join('') + ';({SimRing,Ring,Bundles,parseMany,decode,answerChallenge,REQ,hex,unhex,validateBatch,parseLive,makeClock,analyse,le,F})';
+const src = ['core','sim'].map(f => fs.readFileSync(new URL(`../src/${f}.js`, import.meta.url),'utf8')).join('') + ';({SimRing,Ring,Bundles,parseMany,decode,answerChallenge,REQ,hex,unhex,validateBatch,parseLive,makeClock,analyse,le,F,toCsv,fromCsv,stepsPerMinute,estimateStages})';
 const M = vm.runInThisContext(src); const {hex,unhex,REQ}=M; let n=0; const eq=(a,b,m)=>{assert.deepStrictEqual(JSON.parse(JSON.stringify(a)),b,m);n++};
 // vectors from open_oura's own tests
 eq(hex(await M.answerChallenge(unhex('4431967d8bacc2659743142b68391d9a'),unhex('0e2d6a0a08c99b4365f458e6e97382'))),'a38a8772d3acb6db5c2b516dd56987c8');
@@ -33,5 +33,20 @@ for (const ext of [false,true]) {
   assert(Math.abs(clock(sim.now())-Date.now()/1000)<2); const a=M.analyse(ev,clock); assert(a.nights.length>=3&&a.nights[0].low>40&&a.nights[0].hrv>30&&a.nights[0].spo2>90); n+=2;
   console.log('ext',ext,db.size,'events',a.nights[0]);
   const sent=sim.sent.length, ac=new AbortController(), beats=[]; const L=ring.live(b=>beats.push(b.bpm),ac.signal); await new Promise(r=>setTimeout(r,2600)); ac.abort(); await L; assert(beats.length>=1); eq(sim.modes[2],1); eq(sim.sent.slice(sent,sent+4),['160102','1c01bf','2f03220203','2f03260202']); sim.close();
+}
+// steps, stages, and the export file read back
+eq([1,1.5,3,20].map(M.stepsPerMinute),[0,0,100,172]);
+{
+  const sim=new M.SimRing({nights:6}), clock=ds=>sim.t0+ds/10, a=M.analyse(sim.events,clock), t=a.nights[0];
+  assert(a.nights.length>=5); assert(a.nights.every(x=>/^[0-3]+$/.test(x.stages)&&x.hr.length>60)); n+=2;
+  const part=s=>[...t.stages].filter(c=>c===s).length/t.stages.length; assert(part('0')>.05&&part('1')>.2&&part('2')>.05&&part('3')<.3); n++;
+  assert(!t.stages.slice(0,12).includes('2'),'no REM in the first hour'); n++;
+  eq(M.estimateStages({start:0,end:28800},[],[],[]),null); // no data, no guess
+  const full=[...a.days.values()][1]; assert(full.steps>2000&&full.steps<30000&&full.active>30); n++;
+  const rows=sim.events.map(e=>({ds:e.ds,tag:e.tag,h:hex(e.b)})), back=M.fromCsv(['time_utc,ring_time,type,bytes',...M.toCsv(rows,clock)].join('\r\n')+'\r\n');
+  eq([back.bad,back.parts.length],[0,1]); eq(back.parts[0].rows,rows); const c2=M.makeClock(back.parts[0].anchors); assert(rows.every(r=>Math.abs(c2(r.ds)-clock(r.ds))<.2)); n++;
+  const day=864000, two=[...M.toCsv([{ds:5,tag:0x43,h:'aa'},{ds:9*day,tag:0x43,h:'bb'}],ds=>1.7e9+ds/10),...M.toCsv([{ds:7,tag:0x43,h:'cc'}],ds=>1.71e9+ds/10),'broken,line'];
+  const p=M.fromCsv(['time_utc,ring_time,type,bytes',...two].join('\n')); eq([p.bad,p.parts.map(x=>x.rows.length)],[1,[2,1]]);
+  assert.throws(()=>M.fromCsv('a,b,c\n1,2,3')); n++;
 }
 console.log(n,'checks passed');

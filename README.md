@@ -1,6 +1,8 @@
 # isochronous-vicuna
 
-A web app for the Oura Ring 4 that talks to the ring directly over Bluetooth. No account, no cloud, no subscription. Everything is stored in the browser, and the page blocks its own network access.
+A web app for the Oura Ring 4 that talks to the ring directly over Bluetooth. No account, no cloud, no subscription. Everything is stored in the browser, and the page cannot send data anywhere. It only loads its own files.
+
+Today, sleep, trends over a week, month and year, live pulse, export and import. It can be installed like an app and then opens offline.
 
 Needs Chrome on Android (or desktop Chrome with Bluetooth). iPhone browsers have no Web Bluetooth; there you can open the demo only.
 
@@ -12,16 +14,20 @@ Needs Chrome on Android (or desktop Chrome with Bluetooth). iPhone browsers have
 
 The key file is the only way back into the ring without a factory reset. Never commit it.
 
+Export now and then: clearing Chrome's data deletes the history, and Import brings it back from the exported file. The file holds the readings, not the key.
+
+Sleep stages, time asleep, steps and oxygen are estimates.
+
 ## Develop
 
     python3 build.py          # joins src/ into index.html
     node test/protocol.mjs    # protocol tests, no browser needed
-    python3 test/ui.py        # full setup and sync in Chrome with a fake ring
+    python3 test/ui.py        # every screen in Chrome with a fake ring; `demo` or `ring` runs one half
 
 Edit `src/`, never `index.html`. Add `#demo` to the address for made-up data. How it works: [docs/handoff.md](docs/handoff.md).
 
 ## Credits
 
-Ring protocol ported from [open_oura](https://github.com/Th0rgal/open_oura), MIT, © 2026 Thomas Marchand. Licence text in `third_party/`.
+Ring protocol ported from [open_oura](https://github.com/Th0rgal/open_oura), MIT, © 2026 Thomas Marchand. Typeface [Archivo](https://github.com/Omnibus-Type/Archivo), SIL Open Font License. Licence texts in `third_party/`.
 
 Not affiliated with Oura. Not a medical device.

@@ -310,22 +310,67 @@ function makeClock(anchors) {
   };
 }
 
+function dayId(unix) { const d = new Date(unix * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+const dayStart = id => +new Date(`${id}T00:00:00`) / 1000;
+
+/* Sleep stages in 5 minute steps, estimated from pulse, its variability, movement and time of night.
+   Each step gets a score per stage, then the likeliest path through the night is chosen (Viterbi).
+   The weights are hand-set from what is commonly described about sleep. They are not checked against a sleep lab. */
+const STAGES = ['deep', 'light', 'rem', 'awake'];
+function estimateStages(b, hr, hrv, moves) {
+  const n = Math.floor((b.end - b.start) / 300); if (n < 24) return null;
+  const bin = (s, f) => { const a = Array.from({ length: n }, () => []); for (const [t, v] of s) { const i = Math.floor((t - b.start) / 300); if (i >= 0 && i < n) a[i].push(v); } return a.map(x => x.length ? f(x) : null); };
+  const H = bin(hr, median), V = bin(hrv, mean), M = bin(moves, mean), have = a => a.filter(x => x !== null).length / n;
+  if (have(H) < .6 || (have(V) < .5 && have(M) < .5)) return null;
+  const score = a => { const k = a.filter(x => x !== null), m = median(k) ?? 0, d = 1.48 * (median(k.map(x => Math.abs(x - m))) ?? 0) || 1; return a.map(x => x === null ? 0 : Math.max(-3, Math.min(3, (x - m) / d))); };
+  const jump = H.map((x, i) => x === null || !i || H[i - 1] === null ? null : Math.abs(x - H[i - 1]));
+  /* Pulse drifts over the whole night, so REM and waking are judged against the hour and a half around them. */
+  const near = H.map((x, i) => { const k = Math.min(9, i, n - 1 - i); return x === null ? null : x - mean(H.slice(i - k, i + k + 1).filter(y => y !== null)); });
+  const h = score(H), l = score(near), v = score(V), m = score(M.map(x => x === null ? null : Math.log1p(x))), r = score(jump);
+  const cost = [[0, -1.4, -3.5, -2.6], [-1.4, 0, -1.6, -1.8], [-3.5, -1.4, 0, -1.8], [-3.5, -1, -2.8, 0]];
+  let best = [-4, -1, -8, 0]; const from = [];
+  for (let i = 0; i < n; i++) {
+    const x = i / n, min = i * 5;
+    const fit = [
+      -.25 * h[i] - .3 * l[i] + .35 * v[i] - .5 * m[i] - .5 * r[i] + 1.5 * (1 - 2.4 * x) - .4,
+      .5,
+      .5 * l[i] - .3 * v[i] - .25 * m[i] + .45 * r[i] + (min < 60 ? -4 : .7 * (Math.min(x, .7) - .3)),
+      .4 * h[i] + .6 * l[i] - .1 * v[i] + 1.1 * m[i] + .3 * r[i] - 1.7,
+    ];
+    const next = [], back = [];
+    for (let s = 0; s < 4; s++) { let k = 0, top = -Infinity; for (let p = 0; p < 4; p++) { const c = best[p] + cost[p][s]; if (c > top) { top = c; k = p; } } next.push(top + fit[s]); back.push(k); }
+    best = next; from.push(back);
+  }
+  let s = best.indexOf(Math.max(...best)); const path = [];
+  for (let i = n - 1; i >= 0; i--) { path.unshift(s); s = from[i][s]; }
+  return path.join('');
+}
+
+/* Steps are estimated from the ring's movement level per minute (MET). Walking at 3 MET is close to 100 steps a minute.
+   Cycling and other sport also raise the level, so this is a rough count. */
+const PACE = [[1.5, 0], [2, 35], [3, 100], [5, 118], [8, 160], [12, 172]];
+function stepsPerMinute(met) {
+  if (met <= PACE[0][0]) return 0;
+  for (let i = 1; i < PACE.length; i++) if (met <= PACE[i][0]) { const [a, b] = [PACE[i - 1], PACE[i]]; return a[1] + (b[1] - a[1]) * (met - a[0]) / (b[0] - a[0]); }
+  return PACE.at(-1)[1];
+}
+
 function analyse(events, clock) {
-  const beats = [], hrv = [], breath = [], temp = [], spo2 = [], met = [], beds = [], sleepTimes = [];
+  const beats = [], hrv = [], breath = [], temp = [], spo2 = [], met = [], moves = [], beds = [], sleepTimes = [];
   for (const e of events) {
     const d = decode(e.tag, e.b); if (!d) continue;
     const t = clock(e.ds); if (t === null) continue;
     if (e.tag === 0x80) for (const i of d.ibi) beats.push([t, 60000 / i]);
     else if (e.tag === 0x60) { if (d.ibi.length >= 3) beats.push([t, 60000 / median(d.ibi)]); }
     else if (e.tag === 0x5d) d.five.forEach((s, i) => { if (s.hrv) hrv.push([t + i * 300, s.hrv]); if (s.hr >= 30) beats.push([t + i * 300, s.hr]); });
-    else if (e.tag === 0x6a) { sleepTimes.push(t); if (d.breath >= 5 && d.breath <= 40) breath.push([t, d.breath]); if (d.hr >= 30) beats.push([t, d.hr]); }
+    else if (e.tag === 0x6a) { sleepTimes.push(t); moves.push([t, d.moves]); if (d.breath >= 5 && d.breath <= 40) breath.push([t, d.breath]); if (d.hr >= 30) beats.push([t, d.hr]); }
     else if (e.tag === 0x75 || e.tag === 0x69) temp.push([t, median(d.temps)]);
     else if (e.tag === 0x6f || e.tag === 0x8b) spo2.push([t, median(d.spo2)]);
     else if (e.tag === 0x50) d.met.forEach((m, i) => met.push([t + i * 60, m]));
     else if (e.tag === 0x76 && d.end > d.start) beds.push({ start: clock(d.start), end: clock(d.end), source: 'ring' });
   }
   const byTime = (a, b) => a[0] - b[0];
-  for (const s of [beats, hrv, breath, temp, spo2, met]) s.sort(byTime);
+  for (const s of [beats, hrv, breath, temp, spo2, met, moves]) s.sort(byTime);
   const slots = new Map();
   for (const [t, v] of beats) { const k = Math.floor(t / 300) * 300; if (!slots.has(k)) slots.set(k, []); slots.get(k).push(v); }
   const hr = [...slots].map(([t, v]) => [t + 150, median(v)]).sort(byTime);
@@ -341,10 +386,37 @@ function analyse(events, clock) {
     const len = b.end - b.start; if (len < 7200 || len > 57600) continue;
     const id = dayId(b.end), old = nights.get(id);
     if (old && old.end - old.start >= len) continue;
-    const within = s => s.filter(([t]) => t >= b.start && t <= b.end).map(x => x[1]);
+    const part = s => s.filter(([t]) => t >= b.start && t <= b.end), within = s => part(s).map(x => x[1]);
     const h = within(hr);
-    nights.set(id, { day: id, start: b.start, end: b.end, source: b.source, low: h.length ? Math.min(...h) : null, avg: mean(h), hrv: mean(within(hrv)), breath: median(within(breath)), temp: median(within(temp)), spo2: median(within(spo2)) });
+    nights.set(id, { day: id, start: b.start, end: b.end, source: b.source, low: h.length ? Math.min(...h) : null, avg: mean(h), hrv: mean(within(hrv)), breath: median(within(breath)), temp: median(within(temp)), spo2: median(within(spo2)),
+      hr: part(hr).map(([t, v]) => [Math.round(t), Math.round(v * 10) / 10]), stages: estimateStages(b, part(beats), part(hrv), part(moves)) });
   }
-  return { hr, hrv, met, nights: [...nights.values()].sort((a, b) => b.end - a.end) };
+
+  /* One level per minute: the ring can report the same minute twice. */
+  const days = new Map(), minutes = new Map(met.map(([t, m]) => [Math.floor(t / 60), m]));
+  for (const [k, m] of minutes) { const id = dayId(k * 60); if (!days.has(id)) days.set(id, { steps: 0, active: 0 }); const d = days.get(id); d.steps += stepsPerMinute(m); if (m >= 3) d.active++; }
+  for (const d of days.values()) d.steps = Math.round(d.steps);
+  return { hr, hrv, met, days, nights: [...nights.values()].sort((a, b) => b.end - a.end) };
 }
-function dayId(unix) { const d = new Date(unix * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+
+/* ---------- Export file ---------- */
+const CSV_HEAD = 'time_utc,ring_time,type,bytes';
+const toCsv = (rows, clock) => rows.map(r => { const t = clock(r.ds); return `${t ? new Date(t * 1000).toISOString() : ''},${r.ds},0x${r.tag.toString(16)},${r.h}`; });
+/* Reads the file back. Rows are split where the ring's own time started over (after a reset), and the
+   clock is rebuilt from the times in the file. */
+function fromCsv(text) {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/), parts = []; let bad = 0;
+  if (lines[0].trim() !== CSV_HEAD) throw new Error('This is not a file exported by this app.');
+  let part = null, off = null, prev = null;
+  for (const line of lines.slice(1)) {
+    if (!line) continue;
+    const m = /^([^,]*),(\d{1,10}),0x([0-9a-f]{2}),((?:[0-9a-f]{2})*)$/.exec(line), unix = m && m[1] ? Date.parse(m[1]) / 1000 : null;
+    if (!m || +m[2] > 0xffffffff || Number.isNaN(unix)) { bad++; continue; }
+    const row = { ds: +m[2], tag: parseInt(m[3], 16), h: m[4] };
+    const o = unix === null ? null : unix - row.ds / 10;
+    if (!part || (o !== null && off !== null && Math.abs(o - off) > 86400)) { parts.push(part = { rows: [], anchors: [] }); off = prev = null; }
+    if (o !== null) { if (off === null || Math.abs(o - off) > .05) { if (prev) part.anchors.push(prev); part.anchors.push({ ds: row.ds, unix }); off = o; } prev = { ds: row.ds, unix }; }
+    part.rows.push(row);
+  }
+  return { parts, bad };
+}

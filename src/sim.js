@@ -1,31 +1,35 @@
 /* ---------- Simulated ring for demo mode. Speaks the same byte protocol as the real one. ---------- */
 class SimRing {
-  constructor({ key = null, ext = false, history = true, delay = 0 } = {}) {
+  constructor({ key = null, ext = false, history = true, delay = 0, nights = 4 } = {}) {
     this.key = key; this.ext = ext; this.delay = delay; this.modes = { 2: 0, 4: 0, 8: 1 }; this.sent = []; this.authed = false;
-    this.t0 = Date.now() / 1000 - 600000; this.events = history ? this.fake() : [];
+    this.t0 = Date.now() / 1000 - (nights + 3) * 86400; this.events = history ? this.fake(nights) : [];
     this.onframe = () => {};
   }
   now() { return Math.round((Date.now() / 1000 - this.t0) * 10); }
   ds(unix) { return Math.round((unix - this.t0) * 10); }
-  fake() {
+  fake(nights) {
     const out = [], now = Date.now() / 1000, add = (u, tag, b) => { if (u <= now) out.push({ ds: this.ds(u), tag, b: Uint8Array.from(b) }); };
     let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
     const mid = new Date(); mid.setHours(0, 0, 0, 0);
-    for (let d = -3; d <= 0; d++) {
+    for (let d = 1 - nights; d <= 0; d++) {
       const m = mid / 1000 + d * 86400, bed = m - 3600 * (0.6 + rnd()), up = m + 3600 * (6.6 + rnd());
       for (let t = m - 5400; t < m + 81000; t += 300) {
-        const asleep = t > bed && t < up, x = (t - bed) / (up - bed);
-        const bpm = asleep ? 58 - 9 * Math.sin(Math.PI * Math.min(1, x * 1.15)) + rnd() * 4 : 68 + 9 * Math.sin((t - m) / 7000) + rnd() * 12 + ((t - m) > 62000 && (t - m) < 66000 ? 45 : 0);
+        const asleep = t > bed && t < up, x = (t - bed) / (up - bed), cyc = ((t - bed) / 5400) % 1, deep = asleep && x < .55 && cyc > .25 && cyc < .7, rem = asleep && x > .15 && cyc > .78 - x * .2, up2 = asleep && (x < .03 || rnd() < .04);
+        const hour = (t - m) / 3600, walk = !asleep && ((hour > 8 && hour < 8.5) || (hour > 17.3 && hour < 18.2 + (d % 3) * .3));
+        if (d < -3 && !asleep) continue;
+        const bpm = asleep ? 60 - 7 * Math.sin(Math.PI * Math.min(1, x * 1.15)) - (deep ? 3 : 0) + (rem ? rnd() * 6 : rnd() * 2) + (up2 ? 9 : 0) : 68 + 9 * Math.sin((t - m) / 7000) + rnd() * 8 + (walk ? 38 : 0);
         const ibi = () => Math.round(60000 / (bpm + rnd() * 3));
         if (asleep) {
           const v = Array.from({ length: 6 }, ibi);
           add(t, 0x60, [...v.map(i => i >> 3), ...v.map(i => 40 | (i & 1)), ((v[0] & 6) << 5) | ((v[1] & 6) << 3) | ((v[2] & 6) << 1) | ((v[3] & 6) >> 1), ((v[4] & 6) << 5) | ((v[5] & 6) << 3) | 2]);
-          add(t + 1, 0x5d, [Math.round(bpm), Math.round(42 + 24 * x + rnd() * 14)]);
-          add(t + 2, 0x6a, [Math.round(bpm * 2), 0, 0, 0, Math.round((13.6 + rnd()) * 8), 4, Math.floor(rnd() * 4), 1, 0, 0]);
+          add(t + 1, 0x5d, [Math.round(bpm), Math.round(42 + 8 * x + (deep ? 12 : 0) - (rem ? 8 : 0) + rnd() * 9 + (d % 5))]);
+          add(t + 2, 0x6a, [Math.round(bpm * 2), 0, 0, 0, Math.round((13.6 + rnd()) * 8), 4, up2 ? 30 : Math.floor(rnd() * (deep ? 2 : 4)), 1, 0, 0]);
           add(t + 3, 0x75, le(Math.round((34.4 + rnd() * 0.5) * 100), 2));
           const r = Math.round((0.70 + rnd() * 0.05) * 16384); add(t + 4, 0x8b, [0, r >> 8, r & 255, 200]);
         } else add(t, 0x80, Array.from({ length: 7 }, ibi).flatMap(i => [i >> 3, (i & 7) | 8]));
       }
+      /* Movement levels, one byte per minute in tenths of a MET. */
+      for (let t = up; t < m + 81000; t += 780) add(t, 0x50, [1, ...Array.from({ length: 13 }, (_, i) => { const h = (t - m) / 3600 + i / 60; return (h > 8 && h < 8.5) || (h > 17.3 && h < 18.2 + (d % 3) * .3) ? 30 + Math.floor(rnd() * 14) : rnd() < .06 ? 18 + Math.floor(rnd() * 14) : 10 + Math.floor(rnd() * 5); })]);
       add(up + 600, 0x76, [...le(this.ds(bed), 4), ...le(this.ds(up), 4)]);
     }
     return out.sort((a, b) => a.ds - b.ds);

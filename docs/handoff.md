@@ -1,6 +1,6 @@
 # Handoff: isochronous-vicuna
 
-State on 25 December 2026: version 1 is built and passes its tests against a **simulated** ring. It has **not** been tried on a real ring yet.
+State on 25 December 2026: the full app is built in the Mercury design. A real Ring 4 (firmware 2.9.9) connects, pairs, takes the key, syncs and measures live pulse. **No real night has been recorded yet**, so everything about sleep is only checked against the simulated ring.
 
 ## Goal
 
@@ -14,6 +14,7 @@ Use an Oura Ring 4 without the Oura app, account or subscription. Own app, maxim
 | One self-contained `index.html`, no libraries | One file to upload. A strict CSP can block all network access. |
 | Protocol ported from open_oura (MIT) | It is documented and tested. Not written from guesses. |
 | Own app, not a fork of OpenRing | Full control of UI and data. Do not copy `codeman27/open-ring`: no licence found. |
+| Mercury design: liquid chrome on pale grey, one big number, quiet data | Chosen by the owner. No dials, no toy look, no chart walls. Metal is drawn from the data, not from pictures. |
 | No reset or firmware commands in the code | A bug must not be able to erase or break the ring. |
 
 Target devices: Galaxy Tab S5e (Android 11) and an Android phone. An iPhone can only show the demo.
@@ -23,10 +24,12 @@ Possible later step: Angular + Capacitor APK, if background sync is needed. `src
 
 | File | Content |
 |---|---|
-| `src/core.js` | Packets, login, history sync, decoding, night analysis. No DOM. |
+| `src/core.js` | Packets, login, history sync, decoding, nights, stages, steps, export file format. No DOM. |
 | `src/sim.js` | Simulated ring that speaks the same bytes. Used by demo and tests. |
-| `src/app.js` | IndexedDB, Bluetooth link, screens, dial chart. |
-| `src/style.css` | Light and dark theme. |
+| `src/metal.js` | Draws the metal: still pictures on a canvas, moving metal for live pulse with WebGL. Falls back to a still. |
+| `src/app.js` | IndexedDB, Bluetooth link, screens, import and export. |
+| `src/style.css`, `src/archivo.woff2` | Mercury look and its typeface (Latin subset without diacritics). |
+| `sw.js`, `manifest.webmanifest`, `icons/` | Installing and offline use. Not part of `index.html`. |
 | `build.py` | Joins the above into `index.html`. |
 | `test/` | `protocol.mjs` uses known byte vectors from open_oura. `ui.py` runs the real page with a fake Bluetooth adapter. |
 
@@ -43,24 +46,29 @@ Possible later step: Angular + Capacitor APK, if background sync is needed. `src
 
 ## Data
 
-- IndexedDB `ring`: `meta` (key, bookmark), `events` (raw bytes, never deleted), `anchors`, `nights`. The demo uses `ring-demo`, wiped on each load.
-- Raw bytes are kept, so new decoders work on old data without syncing again.
+- IndexedDB `ring`, version 1: `meta` (key, bookmark, `pids`, `days`, `analysis`), `events` (raw bytes, never deleted), `anchors`, `nights`. The demo uses `ring-demo`, wiped on each load.
+- Raw bytes are kept, so new decoders work on old data without syncing again. Raise `ANALYSIS` in `src/app.js` when `analyse()` changes: stored nights are then worked out again on the next start.
+- `pid` is one ring set-up or one imported stretch. `pids` lists all of them; the screens merge them.
+- Import accepts only the app's own export. A jump in ring time (reboot) starts a new `pid`, so times stay right. Importing twice adds nothing.
+- `sw.js` loads the newest version first and uses the saved copy when offline or after 3 seconds. It only touches the app's own files.
 - The log never holds the key, nonce, serial number or health values. Keep it that way.
 - Repo and page are public: never commit ring keys, exports or screenshots with real data.
 
-## Not known until a real ring is tried
+## Estimates
 
-1. Does the ring appear in Chrome's picker? Fallback: "Show all Bluetooth devices".
-2. Does pairing succeed on Android 11?
-3. Which event types does this firmware send? The log lists the counts after a sync.
-4. Are SpO2, breathing and temperature plausible? SpO2 uses open_oura's Gen 4 formula and is an estimate.
-5. Does the ring report bedtimes (`0x76`)? If not, the night is estimated from sleep samples (`0x6a`).
+- **Sleep stages**: the ring does not send them. `estimateStages()` scores 5 minute steps from pulse, variability and movement, compared with the same night. It is a rule of thumb, not checked against a sleep lab. Shown as "estimate".
+- **Steps**: `stepsPerMinute()` turns the activity level (`0x50`) into a walking pace. Cycling or housework counts wrongly. Shown as "about".
+- **Oxygen**: open_oura's Gen 4 formula.
+
+## Not known until a real night is synced
+
+1. Does the ring report bedtimes (`0x76`)? If not, the night is estimated from sleep samples (`0x6a`).
+2. Which night records does firmware 2.9.9 send? The connection log lists the counts.
+3. Are oxygen, breathing, skin temperature, stages and steps plausible?
+4. Does the live metal run smoothly on the Tab S5e? It lowers its own resolution when it is slow.
 
 ## Next
 
-1. First real connection. Fix from the connection log.
-2. Import of an exported CSV. Clearing Chrome's data currently loses the history.
-3. Offline use: service worker and manifest.
-4. Trends over weeks.
-5. Sleep stages. Ring 4 does not send them, so they would be an estimate.
-6. Steps from events `0x7e` and `0x7f`.
+1. First real night. Adjust from the connection log.
+2. Compare stages and steps with something known, then tune.
+3. Other looks to switch between (Dunes, Malachite, Glass), if wanted.
