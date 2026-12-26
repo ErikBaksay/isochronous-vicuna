@@ -32,6 +32,7 @@ html=f'''<!DOCTYPE html>
 'use strict';
 {r('src/core.js')}
 {r('src/sim.js')}
+{r('src/motion.js')}
 {r('src/app.js')}</script>
 <!-- Ring protocol ported from open_oura. MIT License.
 {r('third_party/open_oura-LICENSE')}

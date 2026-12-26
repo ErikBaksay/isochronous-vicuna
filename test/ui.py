@@ -1,7 +1,7 @@
 """Runs the built index.html in Chrome with a fake Bluetooth ring. Needs: pip install playwright, and Chrome.
-Runs everything. `ui.py demo`, `ui.py scenes` or `ui.py ring` runs one part, so they can run side by side."""
+Runs everything. `ui.py demo`, `scenes`, `ring` or `moves` runs one part, so they can run side by side."""
 import http.server,os,sys,threading,time
-PART=sys.argv[1:] or ['demo','scenes','ring']
+PART=sys.argv[1:] or ['demo','scenes','ring','moves']
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)),'..'))
 from playwright.sync_api import sync_playwright
 os.makedirs('shots',exist_ok=True)
@@ -122,4 +122,26 @@ with sync_playwright() as p:
         for t in ('Sleep','Trends'): tab(e,t); drawn(e,f'first-{t}')
         # network is blocked by the page itself
         r=g.evaluate("fetch('https://example.com').then(()=>'LEAK',e=>'blocked')"); assert r=='blocked'
+    if 'moves' in PART:
+        # movement: the graphics chip is played by the processor here
+        b.close(); b=p.chromium.launch(args=['--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist'])
+        ALLOW="{const g=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(k,o){if(window.__none&&k==='webgl2')return null;if(o)delete o.failIfMajorPerformanceCaveat;return g.call(this,k,o)}}"
+        def demo(calm=False,none=False):
+            c=b.new_context(viewport={'width':390,'height':844},has_touch=True,timezone_id=zone,reduced_motion='reduce' if calm else 'no-preference'); g=c.new_page(); g.on('pageerror',lambda e:errs.append(str(e)))
+            g.add_init_script(('window.__none=true;' if none else '')+ALLOW); g.goto(U+'#demo'); g.wait_for_selector('text=Synced.',timeout=30000); return g
+        flows="document.querySelectorAll('.flow').length"; ran="document.getAnimations().filter(a=>a.playState==='running'&&a.timeline===document.timeline).length"
+        pixels="(()=>{const c=document.querySelector('.flow'),d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let s=0,h=0;for(let i=0;i<d.length;i+=4){s+=d[i];h=(h*31+d[i])|0}return [s/d.length*4,h]})()"
+        g=demo(); until(g,flows+'===4'); a=g.evaluate(pixels); g.wait_for_timeout(900); z=g.evaluate(pixels); assert a[0]>5 and a[1]!=z[1],'the metal does not move'
+        # words and digits end as plain text, whatever was moving, and nothing keeps running
+        for t in ('Sleep','Trends','Ring','Today'):
+            tab(g,t); until(g,"!document.querySelector('.dg,.w')&&!%s"%ran,8); assert g.locator('nav [aria-current]').inner_text().strip()==t and g.locator('nav i').count()==1
+        n=g.inner_text('main h1'); g.click('[aria-label="Previous day"]'); g.click('[aria-label="Next day"]'); until(g,"!document.querySelector('.dg,.w')",8); assert g.inner_text('main h1')==n
+        # a tap far too fast for the movement still lands on the right page
+        for t in ('Sleep','Ring','Trends','Today','Sleep'): tab(g,t)
+        g.wait_for_selector('text=Sleep stages, estimate'); until(g,flows+'>0')
+        # with reduced motion, or without a graphics chip, the still pictures stay and everything works
+        g=demo(calm=True); assert g.evaluate(flows)==0; tab(g,'Sleep'); assert g.evaluate(ran)==0 and not g.locator('.dg,.w').count(); drawn(g,'calm-sleep')
+        g=demo(none=True); tab(g,'Sleep'); drawn(g,'still-sleep'); assert g.evaluate(flows)==0
+        # a device that stays too slow ends with the still pictures by itself
+        g=demo(); until(g,flows+'>0'); g.evaluate("(()=>{const f=()=>{const t=performance.now();while(performance.now()-t<45);if(Flow.on){Flow.stir();requestAnimationFrame(f)}};f()})()"); until(g,"!Flow.on",40); assert g.evaluate(flows)==0; tab(g,'Sleep'); drawn(g,'slow-sleep')
     print('page errors:',errs); b.close(); assert not [x for x in errs if 'example.com' not in x]

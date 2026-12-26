@@ -234,13 +234,13 @@ async function pulseOf(day) {
 }
 /* The day the screens show. null is the newest: today, and the latest night. */
 async function pick(day) {
-  S.day = day && day < today() ? day : null; const cache = S.pulse;
+  const from = S.day || today(); S.day = day && day < today() ? day : null; const cache = S.pulse;
   if (S.day && S.tab === 'Today' && !cache.has(day)) cache.set(day, await pulseOf(day).catch(e => { log(`day: ${e.message}`); return []; }));
-  render(); scrollTo(0, 0);
+  render((S.day || today()) < from ? 'older' : 'newer'); scrollTo(0, 0);
 }
 
 /* ---------- Live heart rate ---------- */
-const WAIT = 'Keep your hand still, with the sensors on the palm side.', CALM = matchMedia('(prefers-reduced-motion:reduce)');
+const WAIT = 'Keep your hand still, with the sensors on the palm side.';
 async function live() {
   if (S.live || S.busy) return;
   const ac = S.live = new AbortController(), skin = el('div', { class: 'mat pulse skin' }), ring = el('i', { class: 'ring' });
@@ -248,14 +248,14 @@ async function live() {
   const box = el('div', { id: 'live', class: 'mat pulse', role: 'dialog', 'aria-label': 'Live pulse' }, skin, ring, el('button', { class: 'close', 'aria-label': 'Close', onclick: stop }, icon('X')),
     el('div', { class: 'read' }, n, el('span', {}, 'beats a minute'), text), el('button', { class: 'btn big', onclick: stop }, 'Stop measuring'));
   /* Each beat from the ring sends one wave out from the number. */
-  const beat = () => { if (CALM.matches) return; ring.animate([{ transform: 'scale(1)', opacity: .8 }, { transform: 'scale(7)', opacity: 0 }], { duration: 1100, easing: 'cubic-bezier(.1,.6,.3,1)' }); n.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.05)' }, { transform: 'scale(1)' }], { duration: 420, easing: 'ease-out' }); };
-  document.body.append(box); $('main').inert = $('nav').inert = true; say(''); render(); history.pushState({ live: true }, ''); box.querySelector('.big').focus();
+  const beat = () => { if (CALM.matches) return; const r = n.getBoundingClientRect(); if (Flow.on) Flow.drop(r.left + r.width / 2, r.top + r.height / 2, 1.7); else ring.animate([{ transform: 'scale(1)', opacity: .8 }, { transform: 'scale(7)', opacity: 0 }], { duration: 1100, easing: 'cubic-bezier(.1,.6,.3,1)' }); n.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.05)' }, { transform: 'scale(1)' }], { duration: 420, easing: 'ease-out' }); };
+  document.body.append(box); glide(box, [{ opacity: 0 }, { opacity: 1 }], { duration: 350 }); $('main').inert = $('nav').inert = true; say(''); render(); history.pushState({ live: true }, ''); box.querySelector('.big').focus();
   const last = []; let hint, lock; try { lock = await navigator.wakeLock?.request('screen'); } catch { /* optional */ }
   try {
     const fresh = !S.ring, r = await connect(); if (fresh) await r.login(unhex(S.cfg.key));
     if (!ac.signal.aborted) text.textContent = `Looking for your pulse. ${WAIT}`;
     hint = setTimeout(() => { if (!last.length) text.textContent = 'No pulse yet. The ring must be on your finger, sensors on the palm side.'; }, 25000);
-    await r.live(b => { last.push(b.ibi); if (last.length > 5) last.shift(); beat(); if (ac.signal.aborted) return; n.textContent = Math.round(60000 / median(last)); text.textContent = WAIT; }, ac.signal);
+    await r.live(b => { last.push(b.ibi); if (last.length > 5) last.shift(); beat(); if (ac.signal.aborted) return; const bpm = String(Math.round(60000 / median(last))); if (bpm !== n.textContent) roll(n, bpm, /\d/.test(n.textContent) ? n.textContent : null); text.textContent = WAIT; }, ac.signal);
   } catch (e) { log(`failed: ${e.name}: ${e.message}`); say(HELP[e.name] || e.message, true); }
   finally { clearTimeout(hint); lock?.release?.(); box.remove(); $('main').inert = false; S.live = null; $('nav').inert = false; if (history.state?.live) history.back(); render(); }
 }
@@ -294,7 +294,7 @@ const importAll = file => run('Reading the file', async () => {
 const TABS = ['Today', 'Sleep', 'Trends', 'Ring'];
 const ICONS = { Today: 'M12 7.8a4.2 4.2 0 1 0 0 8.4 4.2 4.2 0 0 0 0-8.4M12 2.8v2M12 19.2v2M2.8 12h2M19.2 12h2M5.5 5.5l1.4 1.4M17.1 17.1l1.4 1.4M5.5 18.5l1.4-1.4M17.1 6.9l1.4-1.4', Sleep: 'M20 14.2A8.3 8.3 0 1 1 9.8 4a6.6 6.6 0 0 0 10.2 10.2z', Trends: 'M4 19V11M10 19V5M16 19v-6M21 19V8', Ring: 'M12 6a7.2 7.2 0 1 0 0 14.4A7.2 7.2 0 0 0 12 6M9 4h6',
   Pulse: 'M12 20S4 15.2 4 9.5a4.3 4.3 0 0 1 8-2.2 4.3 4.3 0 0 1 8 2.2C20 15.2 12 20 12 20z', Steps: 'M4 17.5 9 12l3.5 3L20 7M15 7h5v5', Variability: 'M2.5 12.5h4l2.4-6 4.2 12 2.8-8 1.3 2h4.3', L: 'M14.5 5.5 8 12l6.5 6.5', R: 'M9.5 5.5 16 12l-6.5 6.5', Down: 'M6 9.5l6 6 6-6', X: 'M6 6l12 12M18 6 6 18' };
-const icon = (name, size = 24, w = 2) => svg('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, svg('path', { d: ICONS[name] }));
+const icon = (name, size = 24, w = 2) => svg('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, svg('path', { pathLength: 1, d: ICONS[name] }));
 /* The four subjects, each with its own material. */
 const TOPIC = { Sleep: 'sleep', Pulse: 'pulse', Steps: 'steps', Variability: 'calm' };
 /* Per measure: name, digits, unit, and how far from your usual still counts as usual. */
@@ -376,7 +376,7 @@ function heartLine({ hr, start, end }, w, name) {
   for (const p of s) p[1] += dip * Math.exp(-(((p[0] - hr[low][0]) / 900) ** 2)); /* the line goes through the real lowest reading */
   const v = s.map(p => p[1]), lo = Math.min(...v), hi = Math.max(lo + 10, ...v);
   const pts = s.map(([t, b]) => [3 + (t - start) / (end - start) * (w - 6), 34 + (hi - b) / (hi - lo) * 78, t]), g = svg('svg', { width: w, height: 122, viewBox: `0 0 ${w} 122`, role: 'img', 'aria-label': name });
-  g.append(svg('path', { d: pts.map((q, i) => `${i && q[2] - pts[i - 1][2] < 2400 ? 'L' : 'M'}${q[0].toFixed(1)} ${q[1].toFixed(1)}`).join(''), fill: 'none', stroke: 'currentColor', 'stroke-width': 3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+  g.append(svg('path', { class: 'draw', pathLength: 1, d: pts.map((q, i) => `${i && q[2] - pts[i - 1][2] < 2400 ? 'L' : 'M'}${q[0].toFixed(1)} ${q[1].toFixed(1)}`).join(''), fill: 'none', stroke: 'currentColor', 'stroke-width': 3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
   const dot = svg('circle', { r: 7, fill: '#3a1408', stroke: '#f6e6d2', 'stroke-width': 3 }), text = svg('text', { 'text-anchor': 'middle' }); g.append(dot, text);
   const put = i => { const [x, y, t] = pts[i], c = Math.min(w - 42, Math.max(42, x)); dot.setAttribute('cx', x); dot.setAttribute('cy', y); text.setAttribute('x', c); text.setAttribute('y', Math.max(15, Math.min(y, ...pts.filter(q => Math.abs(q[0] - c) < 46).map(q => q[1])) - 15)); text.textContent = `${num(hr[i][1])} at ${clockText(t)}`; };
   const box = el('div', { class: 'line' }, g, hours(start, end, w)), at = e => { const x = e.clientX - box.getBoundingClientRect().left; let b = 0; pts.forEach((q, i) => { if (Math.abs(q[0] - x) < Math.abs(pts[b][0] - x)) b = i; }); put(b); };
@@ -388,7 +388,7 @@ const LAYERS = [['Deep', 0, '#451634'], ['Light', 1, '#a34a5c'], ['REM', 2, '#e5
 function stagesBox(n, w) {
   if (!n.stages) return null;
   const N = n.stages.length, Y = [66, 44, 22, 0], runs = []; for (let i = 0; i < N; i++) { const s = +n.stages[i]; if (runs.at(-1)?.s === s) runs.at(-1).n++; else runs.push({ s, i, n: 1 }); }
-  const g = svg('svg', { width: w, height: 82, viewBox: `0 0 ${w} 82`, role: 'img', 'aria-label': 'Sleep stages through the night' }), X = i => i / N * w;
+  const g = svg('svg', { class: 'wipe', width: w, height: 82, viewBox: `0 0 ${w} 82`, role: 'img', 'aria-label': 'Sleep stages through the night' }), X = i => i / N * w;
   runs.forEach((r, k) => { const p = runs[k - 1]; if (p) g.append(svg('path', { d: `M${X(r.i).toFixed(1)} ${Math.min(Y[p.s], Y[r.s]) + 8}V${Math.max(Y[p.s], Y[r.s]) + 8}`, stroke: '#d9b79c', 'stroke-width': 1.5 })); });
   for (const r of runs) g.append(svg('rect', { x: X(r.i).toFixed(1), y: Y[r.s], width: Math.max(3, X(r.n)).toFixed(1), height: 16, rx: Math.min(5, Math.max(3, X(r.n)) / 2).toFixed(1), fill: LAYERS[r.s][2] }));
   const len = LAYERS.map(([, s]) => runs.filter(r => r.s === s).reduce((a, r) => a + r.n, 0)), most = Math.max(...len);
@@ -401,7 +401,7 @@ function bars(topic, items, w, h, cls = '') {
   const pic = Math.max(w, h * .85);
   return el('div', { class: `bars ${cls}`, style: `width:${w}px;height:${h}px` }, items.map((x, i) => {
     const bh = x.v ? Math.max(4, x.v / top * h) : 0, left = i * step + gap / 2;
-    return [bh > 0 && el('i', { class: `col mat ${topic}`, style: `left:${left.toFixed(1)}px;width:${b.toFixed(1)}px;height:${bh.toFixed(1)}px;border-radius:${r}px ${r}px 0 0;background-size:${pic.toFixed(0)}px auto;background-position:${-left.toFixed(1)}px ${(bh - h - 40).toFixed(1)}px` }),
+    return [bh > 0 && el('i', { class: `col mat ${topic}`, style: `--i:${few ? i : i / 4};left:${left.toFixed(1)}px;width:${b.toFixed(1)}px;height:${bh.toFixed(1)}px;border-radius:${r}px ${r}px 0 0;background-size:${pic.toFixed(0)}px auto;background-position:${-left.toFixed(1)}px ${(bh - h - 40).toFixed(1)}px` }),
       bh > 0 && (few || i === at) && el('span', { class: `num${x.on ? ' on' : ''}`, style: `left:${Math.min(w - 18, Math.max(18, X(i))).toFixed(1)}px;bottom:${(bh + 3).toFixed(1)}px` }, x.text),
       x.label && el('span', { class: `day${x.on ? ' on' : ''}`, style: `left:${X(i).toFixed(1)}px` }, x.label),
       x.open && el('button', { class: 'hit bar', 'aria-label': x.name, style: `left:${(i * step).toFixed(1)}px;width:${step.toFixed(1)}px`, onclick: x.open })];
@@ -410,7 +410,7 @@ function bars(topic, items, w, h, cls = '') {
 const chart = (name, note, node) => el('section', {}, el('div', { class: 'head' }, el('h2', {}, name), el('span', {}, note)), node);
 function spark(v) {
   const k = v.filter(x => x !== null), lo = Math.min(...k), hi = Math.max(...k), d = Math.max(hi - lo, Math.abs(hi) * .02, .1), mid = (hi + lo) / 2, p = v.map((x, i) => x === null ? null : [6 + i * 98 / Math.max(1, v.length - 1), 19 - (x - mid) / d * 24]).filter(Boolean), s = svg('svg', { class: 'spark', width: 110, height: 38, viewBox: '0 0 110 38', 'aria-hidden': 'true' });
-  s.append(svg('path', { d: 'M' + p.map(q => q.map(z => z.toFixed(1)).join(' ')).join('L'), fill: 'none', stroke: 'currentColor', 'stroke-width': 2.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }), svg('circle', { cx: p.at(-1)[0], cy: p.at(-1)[1], r: 4.5, fill: '#3a1408' })); return s;
+  s.append(svg('path', { class: 'draw', pathLength: 1, d: 'M' + p.map(q => q.map(z => z.toFixed(1)).join(' ')).join('L'), fill: 'none', stroke: 'currentColor', 'stroke-width': 2.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }), svg('circle', { cx: p.at(-1)[0], cy: p.at(-1)[1], r: 4.5, fill: '#3a1408' })); return s;
 }
 
 /* ---------- Today ---------- */
@@ -434,7 +434,7 @@ function openCard(name, from) {
 }
 /* The card grows into its page where the browser can do that. */
 function morph(from, change, back) {
-  const go = () => { change(); render(); scrollTo(0, 0); const c = back && $(`[data-card=${back}]`); if (c) c.style.viewTransitionName = 'face'; };
+  const go = () => { change(); render(back ? '' : 'new'); scrollTo(0, 0); const c = back && $(`[data-card=${back}]`); if (c) c.style.viewTransitionName = 'face'; };
   if (!document.startViewTransition || CALM.matches) { back = null; return go(); }
   if (from) from.style.viewTransitionName = 'face';
   document.startViewTransition(go).finished.catch(() => {}).finally(() => { for (const c of document.querySelectorAll('.card')) c.style.viewTransitionName = ''; });
@@ -539,7 +539,7 @@ function trendsScreen() {
   if (!S.nights.length) return cover('Trends', 'steps', { top: el('p', { class: 'name' }, 'Trends'), big: 'Not yet' }, el('h2', { class: 'claim' }, 'After a few nights you can compare them here.'));
   const { W, col } = view(), g = groups(), all = g.flatMap(x => x.nights), year = S.period === 'Year', month = S.period === 'Month', oldest = S.nights.at(-1).day, d = (x, o) => when(x.day, o);
   const range = year ? `${d(g[0], { month: 'short', year: 'numeric' })} to ${d(g.at(-1), { month: 'short', year: 'numeric' })}` : `${g[0].day.slice(0, 7) === g.at(-1).day.slice(0, 7) ? +g[0].day.slice(8) : d(g[0], { day: 'numeric', month: 'long' })} to ${d(g.at(-1), { day: 'numeric', month: 'long' })}`;
-  const move = by => () => { S.back += by; render(); };
+  const move = by => () => { S.back += by; render(by > 0 ? 'older' : 'newer'); };
   const stepsOf = x => year ? mean(Object.entries(S.days).filter(([k]) => k.startsWith(x.month) && k !== today()).map(([, y]) => y.steps)) : S.days[x.day]?.steps ?? null;
   const whole = year ? Object.entries(S.days).filter(([k]) => k !== today() && k >= g[0].day && k.slice(0, 7) <= g.at(-1).month).map(([, y]) => y.steps) : g.filter(x => x.day !== today()).map(stepsOf).filter(x => x !== null);
   const label = (x, i) => year ? d(x, { month: 'short' }).slice(0, W < 600 ? 1 : 3) : month ? (g.length - 1 - i) % 5 === 0 && String(+x.day.slice(8)) : d(x, { weekday: 'short' });
@@ -552,7 +552,7 @@ function trendsScreen() {
   const rows = [...['low', 'hrv', 'breath', 'temp', 'spo2'].map(k => trend(KEYS[k][0], of(k), v => show(k, v))), trend('Asleep', x => mean(x.nights.map(asleep).filter(v => v !== null)), span, 'estimate'), trend('To bed', x => mean(x.nights.map(n => noon(n.start))), noonText)].filter(Boolean);
   const text = all.length ? ['Your nights are about ', mark('Sleep', span(mean(all.map(long)))), ' long', ...(whole.length ? [' and you walk about ', mark('Steps', round(mean(whole))), ' steps a day.'] : ['.'])] : [`No nights were stored in this ${S.period.toLowerCase()}.`];
   return plain('Trends', [arrows('period', g[0].day > oldest && move(1), S.back > 0 && move(-1), el('div', { class: 'when' }, el('span', { id: 'range' }, range))),
-    el('div', { class: 'seg', role: 'group', 'aria-label': 'Period' }, ['Week', 'Month', 'Year'].map(p => el('button', { 'aria-pressed': String(p === S.period), onclick: () => { S.period = p; S.back = 0; render(); } }, p))), lead(...text)],
+    el('div', { class: 'seg', role: 'group', 'aria-label': 'Period' }, ['Week', 'Month', 'Year'].map(p => el('button', { 'aria-pressed': String(p === S.period), onclick: () => { S.period = p; S.back = 0; render('new'); } }, p === S.period && el('i', {}), p))), lead(...text)],
   [all.length > 0 && chart('Time in bed', most('longest', bed), nights), walks && chart('Steps', most('most', x => x.day === today() ? null : stepsOf(x)), walks)],
   rows.length ? el('dl', {}, rows) : all.length > 0 && el('p', { class: 'lead' }, 'Lines for pulse, breathing and more start after two nights.'));
 }
@@ -595,15 +595,27 @@ function ringScreen() {
 }
 
 /* ---------- Drawing ---------- */
-function enter() { const m = $('main'); m.classList.add('enter'); clearTimeout(enter.t); enter.t = setTimeout(() => m.classList.remove('enter'), 900); }
-function open(tab) { S.tab = tab; S.back = 0; if (S.card) { S.card = null; if (history.state?.card) history.back(); } enter(); render(); scrollTo(0, 0); }
-function render() {
-  const typed = $('input.key')?.value, mark = n => n && n !== document.body && (n.id || n.getAttribute('aria-label') || n.textContent), was = mark(document.activeElement);
-  const nav = $('nav'); nav.hidden = false; $('#msg').classList.toggle('high', !S.cfg && S.tab === 'Ring'); nav.replaceChildren(...TABS.map(t => el('button', { onclick: () => { if (t === 'Today' || t === S.tab) S.day = null; open(t); }, ...(t === S.tab ? { 'aria-current': 'page' } : {}) }, icon(t), t)));
+/* How a page arrives: 'tab', 'new', 'older' or 'newer'. A page that is only refreshed stays still, apart from numbers that changed. */
+function enter(how, was) {
+  const m = $('main'), same = was.key === `${S.tab} ${S.card}`, nums = () => Object.fromEntries([...document.querySelectorAll('[data-card] .serif,.face h1,.battery b')].map(n => [n.closest('[data-card]')?.dataset.card || n.tagName, n]));
+  if (how === undefined) return { key: S.shown, nums: Object.fromEntries(Object.entries(nums()).map(([k, n]) => [k, n.textContent])), at: S.at, seg: [...document.querySelectorAll('.seg button')].findIndex(b => b.ariaPressed === 'true') };
+  m.className = ''; clearTimeout(enter.t); if (how) { void m.offsetWidth; m.className = `enter ${how}`; enter.t = setTimeout(() => { m.className = ''; }, 1900); }
+  Object.entries(nums()).forEach(([k, n], i) => { const old = same ? was.nums[k] : null; if (how ? old !== n.textContent : old) roll(n, n.textContent, old, how === 'tab' && !old ? 120 + i * 70 : 0); });
+  if (how) { const h = $('h1.say'); if (h) arrive(h); }
+  const side = (a, b) => [a.offsetLeft - b.offsetLeft, a.offsetTop - b.offsetTop], tabs = [...$('nav').children], now = tabs.findIndex(b => b.ariaCurrent), seg = [...document.querySelectorAll('.seg button')], on = seg.findIndex(b => b.ariaPressed === 'true');
+  if (S.at >= 0 && S.at !== now) slide(tabs[now].querySelector('i'), ...side(tabs[S.at], tabs[now])); S.at = now; S.shown = `${S.tab} ${S.card}`;
+  if (same && was.seg >= 0 && was.seg !== on) slide(seg[on].querySelector('i'), ...side(seg[was.seg], seg[on]));
+  if (how) Flow.stir(how === 'older' || how === 'newer' ? 9 : 4); Flow.busy = !!S.busy; Flow.scan();
+}
+function open(tab) { S.tab = tab; S.back = 0; if (S.card) { S.card = null; if (history.state?.card) history.back(); } render('tab'); scrollTo(0, 0); }
+function render(how = '') {
+  const old = enter(undefined, {}), typed = $('input.key')?.value, mark = n => n && n !== document.body && (n.id || n.getAttribute('aria-label') || n.textContent), was = mark(document.activeElement);
+  const nav = $('nav'); nav.hidden = false; $('#msg').classList.toggle('high', !S.cfg && S.tab === 'Ring'); nav.replaceChildren(...TABS.map(t => el('button', { onclick: () => { if (t === 'Today' || t === S.tab) S.day = null; open(t); }, ...(t === S.tab ? { 'aria-current': 'page' } : {}) }, t === S.tab && el('i', {}), icon(t), t)));
   $('#app').replaceChildren({ Today: todayScreen, Sleep: sleepScreen, Trends: trendsScreen, Ring: ringScreen }[S.tab]());
   const face = $('.face'); $('meta[name=theme-color]').content = DEMO ? '#3a1408' : face ? `rgb(${getComputedStyle(face).getPropertyValue('--s').trim().split(' ').join(',')})` : '#fdf4e8';
   if (typed && $('input.key')) $('input.key').value = typed;
   if (was) [...document.querySelectorAll('main button, main input, nav button')].find(n => mark(n) === was)?.focus({ preventScroll: true });
+  enter(how, old);
 }
 
 /* ---------- Start ---------- */
@@ -621,12 +633,12 @@ if (location.protocol.startsWith('http')) navigator.serviceWorker?.register('sw.
   if (DEMO) { $('#demo').hidden = false; $('#demo span').textContent = `Demo: ${SCENES[SCENE].name}. Made-up data.`; }
   $('#leave').addEventListener('click', leaveDemo);
   try {
-    if (DEMO) { await startDemo(); render(); return; }
+    if (DEMO) { await startDemo(); render('tab'); return; }
     S.cfg = await DB.get('cfg') || null; S.draft = await DB.get('draft') || null; S.pids = await DB.get('pids') || (S.cfg ? [S.cfg.pid] : []);
     if (S.pids.length) {
       if (await DB.get('analysis') !== ANALYSIS) { say('Working out your nights…'); for (const p of S.pids) await digest(p, 0); await DB.set('pids', S.pids); await DB.set('analysis', ANALYSIS); say(''); }
       await load();
     } else await DB.set('analysis', ANALYSIS);
   } catch (e) { say(DEMO ? `The demo could not start: ${e.message}` : `Saved data could not be opened: ${e.message}`, true); }
-  render();
+  render('tab');
 })();

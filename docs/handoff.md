@@ -27,6 +27,7 @@ Possible later step: Angular + Capacitor APK, if background sync is needed. `src
 | `src/core.js` | Packets, login, history sync, decoding, nights, stages, steps, export file format. No DOM. |
 | `src/sim.js` | Simulated ring that speaks the same bytes, and the demo scenarios (`SCENES`). Used by demo and tests. |
 | `src/sleep.webp`, `pulse.webp`, `steps.webp`, `calm.webp` | The four materials, embedded in the page. Covers, cards and chart bars are all cut from them. |
+| `src/motion.js` | All movement. `Flow` makes the materials move like liquid metal on the graphics chip (WebGL2); the rest are springs, rolling digits and arriving words. |
 | `src/app.js` | IndexedDB, Bluetooth link, screens, import and export. |
 | `src/style.css`, `src/young-serif.woff2`, `src/gantari.woff2` | Canyon look and its typefaces (Latin subsets without diacritics). |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Installing and offline use. Not part of `index.html`. |
@@ -72,7 +73,7 @@ Possible later step: Angular + Capacitor APK, if background sync is needed. `src
 1. Does the ring report bedtimes (`0x76`)? If not, the night is estimated from sleep samples (`0x6a`).
 2. Which night records does firmware 2.9.9 send? The connection log lists the counts.
 3. Are oxygen, breathing, skin temperature, stages and steps plausible?
-4. Do the card opening and the live pulse waves run smoothly on the Tab S5e? Both are skipped when the device asks for reduced motion.
+4. Does the movement run smoothly on the Tab S5e? `Flow` draws 30 pictures a second (every one after a touch), lowers its quality when the device is slow, and then turns itself off and says so in the log ("movement: off"). It rests after 45 seconds without a touch and when hidden. Reduced motion turns all movement off.
 
 ## Next
 

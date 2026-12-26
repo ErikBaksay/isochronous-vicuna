@@ -28,7 +28,7 @@ Sleep stages, time asleep, steps and oxygen are estimates.
 
     python3 build.py          # joins src/ into index.html
     node test/protocol.mjs    # protocol tests, no browser needed
-    python3 test/ui.py        # every screen in Chrome with a fake ring; `demo`, `scenes` or `ring` runs one part
+    python3 test/ui.py        # every screen in Chrome with a fake ring; `demo`, `scenes`, `ring` or `moves` runs one part
 
 Edit `src/`, never `index.html`. Add `#demo` to the address for the demo, `#demo=sick` for one scenario (ids in `SCENES`, `src/sim.js`). How it works: [docs/handoff.md](docs/handoff.md).
 
