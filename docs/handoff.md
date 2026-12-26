@@ -26,7 +26,7 @@ Possible later step: Angular + Capacitor APK, if background sync is needed. `src
 |---|---|
 | `src/core.js` | Packets, login, history sync, decoding, nights, stages, steps, export file format. No DOM. |
 | `src/sim.js` | Simulated ring that speaks the same bytes, and the demo scenarios (`SCENES`). Used by demo and tests. |
-| `src/sleep.webp`, `pulse.webp`, `steps.webp`, `calm.webp` | The four materials, embedded in the page. Covers, cards and chart bars are all cut from them. |
+| `src/sleep.webp`, `pulse.webp`, `steps.webp`, `calm.webp` | The four materials, 1560×2000, embedded in the page. Covers, cards and chart bars are all cut from them. Keep them at least this large: at half the size they looked blocky on phones and tablets. |
 | `src/motion.js` | All movement. `Flow` makes the materials move like liquid metal on the graphics chip (WebGL2); the rest are springs, rolling digits and arriving words. |
 | `src/app.js` | IndexedDB, Bluetooth link, screens, import and export. |
 | `src/style.css`, `src/young-serif.woff2`, `src/gantari.woff2` | Canyon look and its typefaces (Latin subsets without diacritics). |

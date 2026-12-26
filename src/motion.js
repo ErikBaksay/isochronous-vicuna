@@ -13,7 +13,7 @@ in vec2 a; out vec2 v; void main(){ v = vec2(a.x, 1. - a.y); gl_Position = vec4(
   const FRAG = `#version 300 es
 precision highp float; in vec2 v; out vec4 o;
 uniform sampler2D pic; uniform vec4 crop; uniform vec2 at, size, light; uniform float t, amp; uniform vec4 drops[5], finger;
-float grey(vec2 p){ return dot(textureLod(pic, p, 2.).rgb, vec3(.3, .55, .15)); }
+float grey(vec2 p){ return dot(textureLod(pic, p, 3.).rgb, vec3(.3, .55, .15)); }
 void main(){
   vec2 uv = crop.xy + v * crop.zw, px = at + v * size, q = uv * vec2(.78, 1.), k = crop.zw / size; float lift = 0.;
   vec2 d = vec2(sin(q.y * 5.1 + t * .33 + sin(q.x * 3.1 + t * .21)), cos(q.x * 4.3 - t * .29 + sin(q.y * 3.7 - t * .24)));
@@ -27,7 +27,7 @@ void main(){
   float shine = clamp(dot(n, light) * 3.2, -.35, .5) * amp, s = (uv.x * .8 + uv.y * .55 - light.x * .35) * 2.2 - t * .11, sweep = pow(.5 + .5 * sin(s * 3.1), 10.) * .3 * amp;
   o = vec4(c * (1. + shine + sweep * (.3 + b) + clamp(lift, -.7, 1.1) * .62), 1.);
 }`;
-  let gl, sheet, loc = {}, dead = false, raf = 0, before = 0, drawn = 0, slow = 0, frames = 0, quality = 1, t = 20, amp = 0, speed = 1, boost = 0, busy = false, touched = performance.now();
+  let gl, sheet, loc = {}, dead = false, raf = 0, before = 0, drawn = 0, slow = 0, frames = 0, quality = 1, pace = 30, t = 20, amp = 0, speed = 1, boost = 0, busy = false, touched = performance.now();
   let light = [.6, -.8], lean = null, drops = [], finger = { x: 0, y: 0, vx: 0, vy: 0 }, list = []; const pics = {}, U = ['pic', 'crop', 'at', 'size', 'light', 't', 'amp', 'drops', 'finger'];
   const end = () => { dead = true; cancelAnimationFrame(raf); raf = 0; for (const x of list) x.cv?.remove(); list = []; };
   function start() {
@@ -50,9 +50,12 @@ void main(){
   const sized = new ResizeObserver(es => { for (const e of es) { const x = list.find(x => x.node === e.target); if (x) fit(x); } go(); });
   function fit(x) { x.w = x.node.clientWidth; x.h = x.node.clientHeight; x.crop = null; }
   function draw() {
-    const show = list.filter(x => x.on && x.w && x.h && x.pic.ready); if (!show.length) return;
-    const area = show.reduce((a, x) => a + x.w * x.h, 0), k = Math.min(devicePixelRatio, 1.25, Math.sqrt(8e5 / area)) * quality; let W = 0, H = 0;
-    for (const x of show) { x.pw = Math.max(1, Math.round(x.w * k)); x.ph = Math.max(1, Math.round(x.h * k)); x.y = H; H += x.ph; W = Math.max(W, x.pw); }
+    let show = list.filter(x => x.on && x.w && x.h && x.pic.ready); const top = show.filter(x => x.node.className.includes('skin')); if (top.length) show = top; /* the live view covers the rest */ if (!show.length) return;
+    const area = show.reduce((a, x) => a + x.w * x.h, 0), k = Math.min(Math.min(devicePixelRatio, 3), Math.sqrt(3.6e6 / area)) * quality; let W = 0, H = 0, left = 0, row = 0;
+    /* Side by side in rows: one tall stack would be larger than some graphics chips can draw. */
+    const wide = Math.max(Math.sqrt(area) * k * 1.1, ...show.map(x => Math.round(x.w * k)));
+    for (const x of show) { x.pw = Math.max(1, Math.round(x.w * k)); x.ph = Math.max(1, Math.round(x.h * k)); if (left && left + x.pw > wide) { H += row; left = row = 0; } x.x = left; x.y = H; left += x.pw; row = Math.max(row, x.ph); W = Math.max(W, left); }
+    H += row;
     if (sheet.width < W || sheet.height < H) { sheet.width = Math.max(W, sheet.width); sheet.height = Math.max(H, sheet.height); }
     const now = performance.now(), D = new Float32Array(20); drops.forEach((d, i) => D.set([d.x, d.y, Math.max(0, now - d.t) / 1000, d.s], i * 4));
     gl.uniform1f(loc.t, t); gl.uniform1f(loc.amp, amp * amp * (3 - 2 * amp)); gl.uniform2f(loc.light, ...light); gl.uniform4fv(loc.drops, D); gl.uniform4f(loc.finger, finger.x, finger.y, finger.vx, finger.vy);
@@ -60,23 +63,23 @@ void main(){
     for (const x of show) {
       if (!x.crop) { const s = Math.max(x.w / x.pic.w, x.h / x.pic.h), cw = x.w / (x.pic.w * s), ch = x.h / (x.pic.h * s), [px, py] = x.pos; x.crop = [(1 - cw) * px, (1 - ch) * py, cw, ch]; }
       const r = moved ? x.node.getBoundingClientRect() : { left: 0, top: 0 };
-      gl.viewport(0, sheet.height - x.y - x.ph, x.pw, x.ph); gl.bindTexture(gl.TEXTURE_2D, x.pic.tex); gl.uniform4f(loc.crop, ...x.crop); gl.uniform2f(loc.at, r.left, r.top); gl.uniform2f(loc.size, x.w, x.h); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.viewport(x.x, sheet.height - x.y - x.ph, x.pw, x.ph); gl.bindTexture(gl.TEXTURE_2D, x.pic.tex); gl.uniform4f(loc.crop, ...x.crop); gl.uniform2f(loc.at, r.left, r.top); gl.uniform2f(loc.size, x.w, x.h); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
     for (const x of show) {
       if (!x.cv) { x.cv = el('canvas', { class: 'flow', 'aria-hidden': 'true' }); x.ctx = x.cv.getContext('2d', { alpha: false }); }
       if (x.cv.width !== x.pw || x.cv.height !== x.ph) { x.cv.width = x.pw; x.cv.height = x.ph; }
-      x.ctx.drawImage(sheet, 0, x.y, x.pw, x.ph, 0, 0, x.pw, x.ph); if (!x.cv.isConnected) x.node.prepend(x.cv);
+      x.ctx.drawImage(sheet, x.x, x.y, x.pw, x.ph, 0, 0, x.pw, x.ph); if (!x.cv.isConnected) x.node.prepend(x.cv);
     }
   }
   function frame(now) {
-    raf = 0; const dt = Math.min(100, now - before); before = now;
+    raf = 0; const took = now - before, dt = Math.min(100, took); before = now;
     drops = drops.filter(d => now - d.t < 2600); const quick = drops.length || Math.abs(finger.vx) + Math.abs(finger.vy) > .3 || boost > .2, rest = now - touched > 45000 && !busy && !quick;
     speed += ((rest ? 0 : busy ? 3.2 : 1) - speed) * Math.min(1, dt / 700); boost *= Math.exp(-dt / 420); t += dt / 1000 * (speed + boost); amp = Math.min(1, amp + dt / 1800);
     const f = Math.exp(-dt / 260); finger.vx *= f; finger.vy *= f; if (Math.abs(finger.vx) + Math.abs(finger.vy) < .05) finger.vx = finger.vy = 0;
     /* Slow movement needs 30 pictures a second, a touch gets every one the screen can show. */
-    if (quick || now - drawn > 30) { drawn = now; draw(); }
-    /* Too slow for this device: fewer pixels first, then the still pictures. */
-    if (dt < 100) { slow += (dt - slow) * .06; if (++frames > 50 && slow > 25) { frames = 0; slow = 16; quality *= .72; if (quality < .35) { log('movement: off, this device is too slow for it'); return end(); } } }
+    if (quick && pace < 40 || now - drawn > pace) { drawn = now; draw(); }
+    /* Too slow for this device: fewer pixels, then fewer pictures a second, but never so few that it looks blurred. Then the still pictures, which are always sharp. */
+    if (took < 1000) { slow += (took - slow) * .06; if (++frames > (slow > 60 ? 15 : 50) && slow > 25) { frames = 0; slow = 16; quality -= .12; if (quality < .8) pace = 45; if (quality < .6) { log('movement: off, this device is too slow for it'); return end(); } } }
     if (rest && speed < .02) { listen(false); return; }
     next();
   }
