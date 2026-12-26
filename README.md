@@ -20,6 +20,8 @@ The key file is the only way back into the ring without a factory reset. Never c
 
 Export now and then: clearing Chrome's data deletes the history, and Import brings it back from the exported file. The file holds the readings, not the key.
 
+Tap the date on Today or Sleep to choose a day, or step with the arrows. It shows that day's night, steps and pulse.
+
 Sleep stages, time asleep, steps and oxygen are estimates.
 
 ## Develop

@@ -49,6 +49,7 @@ Possible later step: Angular + Capacitor APK, if background sync is needed. `src
 - IndexedDB `ring`, version 1: `meta` (key, bookmark, `pids`, `days`, `analysis`), `events` (raw bytes, never deleted), `anchors`, `nights`. The demo uses `ring-demo`, wiped on each load; it never opens `ring`.
 - Raw bytes are kept, so new decoders work on old data without syncing again. Raise `ANALYSIS` in `src/app.js` when `analyse()` changes: stored nights are then worked out again on the next start.
 - `pid` is one ring set-up or one imported stretch. `pids` lists all of them; the screens merge them.
+- `S.day` is the day shown on Today and Sleep, null for the newest. Pulse for a past day is worked out from the raw records when it is opened (`pulseOf()`), so it also works on days without a night.
 - Import accepts only the app's own export. A jump in ring time (reboot) starts a new `pid`, so times stay right. Importing twice adds nothing.
 - `sw.js` loads the newest version first and uses the saved copy when offline or after 3 seconds. It only touches the app's own files.
 - The log never holds the key, nonce, serial number or health values. Keep it that way.

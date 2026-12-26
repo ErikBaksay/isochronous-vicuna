@@ -21,8 +21,9 @@ Object.defineProperty(navigator,'bluetooth',{value:{requestDevice:async o=>{wind
 MOCK='(()=>{'+MOCK+'})();'
 with sync_playwright() as p:
     b=p.chromium.launch(channel='chrome'); errs=[]
+    zone='Etc/GMT%+d'%(time.gmtime().tm_hour-14)  # always early afternoon, so today has data at any hour the tests run
     def page(w,h,dark=False,mock=False,url=U):
-        c=b.new_context(viewport={'width':w,'height':h},color_scheme='dark' if dark else 'light',accept_downloads=True,has_touch=True)
+        c=b.new_context(viewport={'width':w,'height':h},color_scheme='dark' if dark else 'light',accept_downloads=True,has_touch=True,timezone_id=zone)
         g=c.new_page(); g.on('pageerror',lambda e:errs.append(str(e))); g.on('console',lambda m:errs.append(m.text) if m.type=='error' else None)
         if mock: g.add_init_script(MOCK)
         g.goto(url); return g
@@ -37,6 +38,14 @@ with sync_playwright() as p:
         g=page(w,h,url=U+'#demo'); g.wait_for_selector('text=Synced.',timeout=30000)
         g.wait_for_selector('text=Steps'); drawn(g,f'demo-{name}-today')
         tab(g,'Sleep'); g.wait_for_selector('text=Sleep stages, estimate'); drawn(g,f'demo-{name}-sleep'); t=g.inner_text('.top'); g.click('[aria-label="Previous night"]'); assert g.inner_text('.top')!=t
+        # any day can be opened, with the arrows or the calendar, and Sleep follows
+        tab(g,'Today'); now=g.inner_text('#when'); assert now=='Today' and g.is_disabled('[aria-label="Next day"]'); g.click('[aria-label="Previous day"]'); g.wait_for_selector('#when:has-text("Yesterday")'); g.wait_for_selector('text=Typical pulse'); drawn(g,f'demo-{name}-yesterday')
+        g.click('text=Heart rate by hour'); assert g.locator('tbody tr').count()>=20; g.click('text=Heart rate by hour')
+        choose=lambda d: g.evaluate("d=>{const i=document.querySelector('.when input'),x=new Date();x.setDate(x.getDate()-d);i.value=dayId(x/1000);i.dispatchEvent(new Event('change'))}",d)
+        choose(5); g.wait_for_selector('#when:has-text("Yesterday")',state='detached'); was=g.inner_text('#when'); tab(g,'Sleep'); assert was in g.inner_text('#when'),(was,g.inner_text('#when'))
+        choose(200); until(g,"!document.querySelector('#when').textContent.includes(%r)"%was); tab(g,'Today'); assert g.inner_text('#when')=='Today'
+        choose(2); g.click('text=Back to today'); assert g.inner_text('#when')=='Today'
+        g.evaluate("HTMLInputElement.prototype.showPicker=function(){window.__asked=this.max}"); g.click('#when'); assert g.evaluate('__asked===dayId(Date.now()/1000)')
         tab(g,'Trends'); assert g.locator('.bar').count()==7; drawn(g,f'demo-{name}-week'); g.click('text=Month'); assert g.locator('.bar').count()==30; g.click('text=Year'); assert g.locator('.day').count()==12
         g.click('text=Week'); g.locator('.bar').nth(3).click(); g.wait_for_selector('text=Asleep about')
         tab(g,'Settings'); drawn(g,f'demo-{name}-settings')
@@ -103,6 +112,7 @@ with sync_playwright() as p:
         e=page(390,844); e.wait_for_selector('text=No ring'); e.evaluate("""async()=>{const s=new SimRing({history:true}); await adopt({pid:1,key:'00'.repeat(16)}); const ev=s.events.filter(e=>[0x80,0x50].includes(e.tag));
           await DB.tx(['events','anchors'],'readwrite',t=>{for(const e of ev)t.objectStore('events').put({pid:1,ds:e.ds,tag:e.tag,h:hex(e.b)});t.objectStore('anchors').put({pid:1,ds:0,unix:s.t0})}); await DB.set('analysis',0)}""")
         e.reload(); e.wait_for_selector('text=Wear the ring to bed'); e.wait_for_selector('text=Last pulse'); drawn(e,'first-day'); assert e.evaluate("DB.get('days').then(d=>Object.keys(d).length)")>2
+        e.click('[aria-label="Previous day"]'); e.wait_for_selector('text=Typical pulse'); e.wait_for_selector('text=No sleep was stored for this day.'); e.wait_for_selector('.line'); drawn(e,'first-yesterday'); e.click('text=Back to today')
         for t in ('Sleep','Trends'): tab(e,t); drawn(e,f'first-{t}')
         # network is blocked by the page itself
         r=g.evaluate("fetch('https://example.com').then(()=>'LEAK',e=>'blocked')"); assert r=='blocked'
