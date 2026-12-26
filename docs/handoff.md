@@ -1,6 +1,6 @@
 # Handoff: isochronous-vicuna
 
-State on 25 December 2026: the full app is built in the Mercury design, with a demo that runs without a ring. A real Ring 4 (firmware 2.9.9) connects, pairs, takes the key, syncs and measures live pulse. **No real night has been recorded yet**, so everything about sleep is only checked against the simulated ring.
+State on 26 December 2026: the full app is built in the Canyon design, with a demo that runs without a ring. A real Ring 4 (firmware 2.9.9) connects, pairs, takes the key, syncs and measures live pulse. **No real night has been recorded yet**, so everything about sleep is only checked against the simulated ring.
 
 ## Goal
 
@@ -14,7 +14,7 @@ Use an Oura Ring 4 without the Oura app, account or subscription. Own app, maxim
 | One self-contained `index.html`, no libraries | One file to upload. A strict CSP can block all network access. |
 | Protocol ported from open_oura (MIT) | It is documented and tested. Not written from guesses. |
 | Own app, not a fork of OpenRing | Full control of UI and data. Do not copy `codeman27/open-ring`: no licence found. |
-| Mercury design: liquid chrome on pale grey, one big number, quiet data | Chosen by the owner. No dials, no toy look, no chart walls. Metal is drawn from the data, not from pictures. |
+| Canyon design: one sentence about the day on cream, then four flowing metallic cards, each opening its own page | Chosen by the owner from 64 designs (number 62). Plum is sleep, terracotta pulse, gold steps, green variability, everywhere. No dials, no toy look. The sentence only says what the data shows. |
 | No reset or firmware commands in the code | A bug must not be able to erase or break the ring. |
 
 Target devices: Galaxy Tab S5e (Android 11) and an Android phone. Safari and Chrome on iPhone can only show the demo. The Bluefy browser (App Store) has Web Bluetooth and lists the ring, but no connection has worked yet; it needs the ring's existing key.
@@ -26,9 +26,9 @@ Possible later step: Angular + Capacitor APK, if background sync is needed. `src
 |---|---|
 | `src/core.js` | Packets, login, history sync, decoding, nights, stages, steps, export file format. No DOM. |
 | `src/sim.js` | Simulated ring that speaks the same bytes, and the demo scenarios (`SCENES`). Used by demo and tests. |
-| `src/metal.js` | Draws the metal: still pictures on a canvas, moving metal for live pulse with WebGL. Falls back to a still. |
+| `src/sleep.webp`, `pulse.webp`, `steps.webp`, `calm.webp` | The four materials, embedded in the page. Covers, cards and chart bars are all cut from them. |
 | `src/app.js` | IndexedDB, Bluetooth link, screens, import and export. |
-| `src/style.css`, `src/archivo.woff2` | Mercury look and its typeface (Latin subset without diacritics). |
+| `src/style.css`, `src/young-serif.woff2`, `src/gantari.woff2` | Canyon look and its typefaces (Latin subsets without diacritics). |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Installing and offline use. Not part of `index.html`. |
 | `build.py` | Joins the above into `index.html`. |
 | `test/` | `protocol.mjs` uses known byte vectors from open_oura. `ui.py` runs the real page with a fake Bluetooth adapter. |
@@ -57,7 +57,7 @@ Possible later step: Angular + Capacitor APK, if background sync is needed. `src
 
 ## Demo
 
-- `#demo` or `#demo=<scenario>`; changing the address reloads the page. Entered and left in Settings.
+- `#demo` or `#demo=<scenario>`; changing the address reloads the page. Entered and left in the Ring tab.
 - The simulated ring syncs the last two weeks through the normal code. The rest of the year is worked out directly, which keeps the start short.
 - A scenario is one entry in `SCENES`: a function from the day to bedtime, pulse, temperature and so on. All values are made up; never base one on real readings.
 
@@ -72,10 +72,10 @@ Possible later step: Angular + Capacitor APK, if background sync is needed. `src
 1. Does the ring report bedtimes (`0x76`)? If not, the night is estimated from sleep samples (`0x6a`).
 2. Which night records does firmware 2.9.9 send? The connection log lists the counts.
 3. Are oxygen, breathing, skin temperature, stages and steps plausible?
-4. Does the live metal run smoothly on the Tab S5e? It lowers its own resolution when it is slow.
+4. Do the card opening and the live pulse waves run smoothly on the Tab S5e? Both are skipped when the device asks for reduced motion.
 
 ## Next
 
 1. First real night. Adjust from the connection log.
 2. Compare stages and steps with something known, then tune.
-3. Other looks to switch between (Dunes, Malachite, Glass), if wanted.
+3. A dark version for the evening, if wanted.

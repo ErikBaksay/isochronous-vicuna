@@ -8,7 +8,7 @@ Needs Chrome on Android (or desktop Chrome with Bluetooth). Safari and Chrome on
 
 ## Demo
 
-Settings, Open demo: the whole app with made-up data, no ring needed. Seven scenarios: steady sleeper, short nights, sick days, hard training, patchy data, first day, new ring. Your own data stays untouched. [Open it directly](https://erikbaksay.github.io/isochronous-vicuna/#demo).
+Ring, Open demo: the whole app with made-up data, no ring needed. Seven scenarios: steady sleeper, short nights, sick days, hard training, patchy data, first day, new ring. Your own data stays untouched. [Open it directly](https://erikbaksay.github.io/isochronous-vicuna/#demo).
 
 ## Use
 
@@ -34,6 +34,6 @@ Edit `src/`, never `index.html`. Add `#demo` to the address for the demo, `#demo
 
 ## Credits
 
-Ring protocol ported from [open_oura](https://github.com/Th0rgal/open_oura), MIT, © 2026 Thomas Marchand. Typeface [Archivo](https://github.com/Omnibus-Type/Archivo), SIL Open Font License. Licence texts in `third_party/`.
+Ring protocol ported from [open_oura](https://github.com/Th0rgal/open_oura), MIT, © 2026 Thomas Marchand. Typefaces [Young Serif](https://github.com/noirblancrouge/YoungSerif) and Gantari, SIL Open Font License. Licence texts in `third_party/`.
 
 Not affiliated with Oura. Not a medical device.

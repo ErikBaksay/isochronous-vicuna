@@ -33,36 +33,42 @@ with sync_playwright() as p:
     def until(g,js,s=15):
         end=time.time()+s
         while not g.evaluate(js): assert time.time()<end,js; time.sleep(.1)
-    def drawn(g,name): until(g,"!!document.querySelector('main canvas.on')"); g.wait_for_timeout(600); g.screenshot(path=f'shots/{name}.png'); assert fits(g),name
+    def drawn(g,name): until(g,"!!document.querySelector('main .mat')&&document.fonts.status==='loaded'&&document.fonts.check('30px \"Young Serif\"')"); g.wait_for_timeout(600); g.screenshot(path=f'shots/{name}.png'); assert fits(g),name
+    # a card opens its page, and both the cross and Android's back button return to the day
+    card=lambda g,n: (g.click(f'[data-card={n}]'),g.wait_for_selector('.close'))
+    def back(g): g.click('.close'); g.wait_for_selector('.wallet'); g.wait_for_timeout(500)
     for name,w,h in (('tablet',1280,800),('phone',390,844)) if 'demo' in PART else ():
         g=page(w,h,url=U+'#demo'); g.wait_for_selector('text=Synced.',timeout=30000)
         g.wait_for_selector('text=Steps'); drawn(g,f'demo-{name}-today')
         tab(g,'Sleep'); g.wait_for_selector('text=Sleep stages, estimate'); drawn(g,f'demo-{name}-sleep'); t=g.inner_text('.top'); g.click('[aria-label="Previous night"]'); assert g.inner_text('.top')!=t
         # any day can be opened, with the arrows or the calendar, and Sleep follows
-        tab(g,'Today'); now=g.inner_text('#when'); assert now=='Today' and g.is_disabled('[aria-label="Next day"]'); g.click('[aria-label="Previous day"]'); g.wait_for_selector('#when:has-text("Yesterday")'); g.wait_for_selector('text=Typical pulse'); drawn(g,f'demo-{name}-yesterday')
-        g.click('text=Heart rate by hour'); assert g.locator('tbody tr').count()>=20; g.click('text=Heart rate by hour')
+        tab(g,'Today'); now=g.inner_text('#when'); assert now.startswith('Today,') and g.is_disabled('[aria-label="Next day"]'); g.click('[aria-label="Previous day"]'); g.wait_for_selector('#when:has-text("Yesterday")'); drawn(g,f'demo-{name}-yesterday'); card(g,'Pulse'); g.wait_for_selector('text=Typical pulse'); assert g.locator('.line').count()==2
+        g.click('text=Heart rate by hour'); assert g.locator('tbody tr').count()>=20; g.click('text=Heart rate by hour'); assert not g.locator('text=Measure pulse').count(); back(g); assert g.inner_text('#when').startswith('Yesterday')
+        for k in ('Steps','Variability'): v=g.inner_text(f'[data-card={k}] .serif'); card(g,k); assert g.inner_text('main h1')==v; assert g.locator('.col').count()>=5; drawn(g,f'demo-{name}-{k.lower()}'); g.go_back(); g.wait_for_selector('.wallet'); g.wait_for_timeout(500)
+        g.click('button.hi.pulse'); g.wait_for_selector('.close'); tab(g,'Ring'); g.wait_for_timeout(300); tab(g,'Today'); assert g.locator('.card').count()==4; g.click('[aria-label="Previous day"]')
         choose=lambda d: g.evaluate("d=>{const i=document.querySelector('.when input'),x=new Date();x.setDate(x.getDate()-d);i.value=dayId(x/1000);i.dispatchEvent(new Event('change'))}",d)
         choose(5); g.wait_for_selector('#when:has-text("Yesterday")',state='detached'); was=g.inner_text('#when'); tab(g,'Sleep'); assert was in g.inner_text('#when'),(was,g.inner_text('#when'))
-        choose(200); until(g,"!document.querySelector('#when').textContent.includes(%r)"%was); tab(g,'Today'); assert g.inner_text('#when')=='Today'
-        choose(2); g.click('text=Back to today'); assert g.inner_text('#when')=='Today'
+        choose(200); until(g,"!document.querySelector('#when').textContent.includes(%r)"%was); tab(g,'Today'); assert g.inner_text('#when').startswith('Today,')
+        choose(2); g.click('text=Back to today'); assert g.inner_text('#when').startswith('Today,')
         g.evaluate("HTMLInputElement.prototype.showPicker=function(){window.__asked=this.max}"); g.click('#when'); assert g.evaluate('__asked===dayId(Date.now()/1000)')
-        tab(g,'Trends'); assert g.locator('.bar').count()==7; drawn(g,f'demo-{name}-week'); g.click('text=Month'); assert g.locator('.bar').count()==30; g.click('text=Year'); assert g.locator('.day').count()==12
-        g.click('text=Week'); g.locator('.bar').nth(3).click(); g.wait_for_selector('text=Asleep about')
-        tab(g,'Settings'); drawn(g,f'demo-{name}-settings')
+        tab(g,'Trends'); assert g.locator('.bar').count()==7; drawn(g,f'demo-{name}-week'); g.click('text=Month'); assert g.locator('.bar').count()==30; g.click('text=Year'); assert g.locator('.nights .day').count()==12
+        g.click('text=Week'); t=g.inner_text('#range'); g.click('[aria-label="Previous period"]'); assert g.inner_text('#range')!=t and g.locator('.bar').count()==7; g.click('[aria-label="Next period"]'); assert g.inner_text('#range')==t and g.is_disabled('[aria-label="Next period"]')
+        g.locator('.bar').nth(3).click(); g.wait_for_selector('text=Asleep about')
+        tab(g,'Ring'); drawn(g,f'demo-{name}-ring')
     if 'demo' in PART:
         tab(g,'Today'); g.click('text=Measure pulse'); until(g,"+document.querySelector('#live h1').textContent>40"); g.screenshot(path='shots/live.png'); g.click('text=Stop measuring'); g.wait_for_selector('#live',state='detached',timeout=20000)
         g.click('text=Measure pulse'); g.wait_for_selector('#live'); g.wait_for_timeout(300); g.go_back(); g.wait_for_selector('#live',state='detached',timeout=20000); assert g.url.endswith('#demo')
         # no bluetooth, like iPhone
-        c=b.new_context(viewport={'width':390,'height':844}); g=c.new_page(); g.add_init_script("Object.defineProperty(Navigator.prototype,'bluetooth',{value:undefined})"); g.goto(U); g.wait_for_selector('text=No ring'); tab(g,'Settings'); g.wait_for_selector('text=This browser cannot use Bluetooth'); tab(g,'Today'); g.click('text=Open demo'); g.wait_for_selector('text=Synced.',timeout=30000); assert '#demo' in g.url
+        c=b.new_context(viewport={'width':390,'height':844}); g=c.new_page(); g.add_init_script("Object.defineProperty(Navigator.prototype,'bluetooth',{value:undefined})"); g.goto(U); g.wait_for_selector('text=No ring'); tab(g,'Ring'); g.wait_for_selector('text=This browser cannot use Bluetooth'); tab(g,'Today'); g.click('text=Open demo'); g.wait_for_selector('text=Synced.',timeout=30000); assert '#demo' in g.url
         g.click('#leave'); g.wait_for_selector('text=No ring'); assert '#demo' not in g.url
     if 'scenes' in PART:
         g=page(390,844,url=U+'#demo'); g.wait_for_selector('text=Synced.',timeout=30000)
-        # every scenario, picked from the list in Settings, on every screen
-        big=lambda: g.inner_text('main h1')
+        # every scenario, picked from the list in Ring, on every screen
+        big=lambda: g.inner_text('.battery b')
         for id,name,nights in (('short','Short nights',300),('sick','Sick days',300),('sport','Hard training',300),('gaps','Patchy data',100),('first','First day',0)):
-            tab(g,'Settings'); g.click(f'.scenes >> text={name}'); g.wait_for_selector(f'#demo >> text=Demo: {name}.'); g.wait_for_selector('text=Synced.',timeout=30000); assert g.url.endswith('#demo='+id)
+            tab(g,'Ring'); g.click(f'.scenes >> text={name}'); g.wait_for_selector(f'#demo >> text=Demo: {name}.'); g.wait_for_selector('text=Synced.',timeout=30000); assert g.url.endswith('#demo='+id)
             n=g.evaluate("DB.tx('nights','readonly',t=>t.objectStore('nights').getAll()).then(x=>x.length)"); assert n>=nights and (nights or not n),(name,n)
-            for t in ('Today','Sleep','Trends','Settings'): tab(g,t); drawn(g,f'scene-{id}-{t.lower()}')
+            for t in ('Today','Sleep','Trends','Ring'): tab(g,t); drawn(g,f'scene-{id}-{t.lower()}')
             assert big()==('9%' if id=='gaps' else '87%'); assert g.inner_text('[aria-current=true]').startswith(name)
         # the set-up walk-through
         g.click('.scenes >> text=New ring'); g.wait_for_selector('#demo >> text=Demo: New ring.'); g.click('text=Connect ring'); g.wait_for_selector('text=Connected. Save',timeout=30000)
@@ -80,9 +86,9 @@ with sync_playwright() as p:
         assert g.evaluate("__sim.constructor && Array.from(__sim.key,x=>x.toString(16).padStart(2,'0')).join('')")==key
         print('modes',g.evaluate('__sim.modes'), 'filters',g.evaluate('JSON.stringify(__opts)'))
         sent=g.evaluate('__sim.sent'); print(len(sent),'requests; first ops',sorted({s[:2] for s in sent})); assert not any(s[:2] in('1a','2b','03') for s in sent)
-        tab(g,'Settings'); lg=g.evaluate("document.querySelector('#log').textContent"); assert key not in lg and 'DEMO0000' not in lg; print(lg)
+        tab(g,'Ring'); lg=g.evaluate("document.querySelector('#log').textContent"); assert key not in lg and 'DEMO0000' not in lg; print(lg)
         tab(g,'Sleep'); g.wait_for_selector('text=In bed,'); night=g.inner_text('.page')
-        tab(g,'Settings'); assert g.locator('[role=switch]:checked').count()==3
+        tab(g,'Ring'); assert g.locator('[role=switch]:checked').count()==3
         with g.expect_download() as d: g.click('text=Export data')
         csv=d.value.path(); print(open(csv).read()[:160]); g.wait_for_selector('text=records exported')
         g.evaluate('__dev.gatt.disconnect()'); g.wait_for_selector('text=Connect and sync'); g.click('text=Connect and sync'); g.wait_for_selector('text=Synced.',timeout=30000); print(g.inner_text('#msg'))
@@ -94,17 +100,17 @@ with sync_playwright() as p:
         # data saved by the first version of the app has no list of rings, no days and no stages: they are worked out on opening
         g.evaluate("""DB.tx(['meta','nights'],'readwrite',t=>{for(const k of ['pids','days','analysis'])t.objectStore('meta').delete(k);t.objectStore('nights').clear()})""")
         g.reload(); tab(g,'Sleep'); g.wait_for_selector('text=In bed,'); assert g.inner_text('.page')==night
-        # the demo opens from Settings, cannot change the real data, and leaves the way it came
+        # the demo opens from Ring, cannot change the real data, and leaves the way it came
         real="Promise.all(['meta','events','anchors','nights'].map(s=>DB.tx(s,'readonly',t=>t.objectStore(s).getAll()))).then(x=>JSON.stringify(x))"; was=g.evaluate(real); assert len(was)>10000
-        tab(g,'Settings'); g.click('text=Open demo'); g.wait_for_selector('#demo >> text=Steady sleeper'); g.wait_for_selector('text=Synced.',timeout=60000)
-        g.once('dialog',lambda d:d.accept()); tab(g,'Settings'); g.click('text=Delete everything'); g.wait_for_timeout(500)
+        tab(g,'Ring'); g.click('text=Open demo'); g.wait_for_selector('#demo >> text=Steady sleeper'); g.wait_for_selector('text=Synced.',timeout=60000)
+        g.once('dialog',lambda d:d.accept()); tab(g,'Ring'); g.click('text=Delete everything'); g.wait_for_timeout(500)
         g.click('#leave'); g.wait_for_selector('#demo',state='hidden'); tab(g,'Sleep'); g.wait_for_selector('text=In bed,'); assert g.inner_text('.page')==night; assert g.evaluate(real)==was,'the demo changed real data'
         # the exported file rebuilds the same nights in an empty browser, twice without doubling anything
-        f=page(800,1280); f.wait_for_selector('text=No ring'); tab(f,'Settings')
+        f=page(800,1280); f.wait_for_selector('text=No ring'); tab(f,'Ring')
         for _ in range(2):
             with f.expect_file_chooser() as c: f.click('button:has-text("Import data")')
             c.value.set_files(csv); f.wait_for_selector('text=records imported',timeout=30000); tab(f,'Sleep'); f.wait_for_selector('text=In bed,'); got=f.inner_text('.page'); assert got==night,(got,night)
-            tab(f,'Settings'); f.wait_for_selector('text=Connect ring')
+            tab(f,'Ring'); f.wait_for_selector('text=Connect ring')
             f.evaluate("say('')")
         with f.expect_file_chooser() as c: f.click('button:has-text("Import data")')
         c.value.set_files('README.md'); f.wait_for_selector('#msg:has-text("not a file exported by this app")')
@@ -112,7 +118,7 @@ with sync_playwright() as p:
         e=page(390,844); e.wait_for_selector('text=No ring'); e.evaluate("""async()=>{const s=new SimRing({history:true}); await adopt({pid:1,key:'00'.repeat(16)}); const ev=s.events.filter(e=>[0x80,0x50].includes(e.tag));
           await DB.tx(['events','anchors'],'readwrite',t=>{for(const e of ev)t.objectStore('events').put({pid:1,ds:e.ds,tag:e.tag,h:hex(e.b)});t.objectStore('anchors').put({pid:1,ds:0,unix:s.t0})}); await DB.set('analysis',0)}""")
         e.reload(); e.wait_for_selector('text=Wear the ring to bed'); e.wait_for_selector('text=Last pulse'); drawn(e,'first-day'); assert e.evaluate("DB.get('days').then(d=>Object.keys(d).length)")>2
-        e.click('[aria-label="Previous day"]'); e.wait_for_selector('text=Typical pulse'); e.wait_for_selector('text=No sleep was stored for this day.'); e.wait_for_selector('.line'); drawn(e,'first-yesterday'); e.click('text=Back to today')
+        e.click('[aria-label="Previous day"]'); e.wait_for_selector('text=No sleep was stored for this day.'); drawn(e,'first-yesterday'); card(e,'Pulse'); e.wait_for_selector('text=Typical pulse'); e.wait_for_selector('.line'); back(e); e.click('text=Back to today')
         for t in ('Sleep','Trends'): tab(e,t); drawn(e,f'first-{t}')
         # network is blocked by the page itself
         r=g.evaluate("fetch('https://example.com').then(()=>'LEAK',e=>'blocked')"); assert r=='blocked'
