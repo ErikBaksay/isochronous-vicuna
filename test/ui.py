@@ -1,7 +1,7 @@
 """Runs the built index.html in Chrome with a fake Bluetooth ring. Needs: pip install playwright, and Chrome.
-Runs everything. `ui.py demo`, `scenes`, `ring` or `moves` runs one part, so they can run side by side."""
-import http.server,os,sys,threading,time
-PART=sys.argv[1:] or ['demo','scenes','ring','moves']
+Runs everything. `ui.py demo`, `scenes`, `ring`, `travel` or `moves` runs one part, so they can run side by side."""
+import http.server,os,re,sys,threading,time
+PART=sys.argv[1:] or ['demo','scenes','ring','travel','moves']
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)),'..'))
 from playwright.sync_api import sync_playwright
 os.makedirs('shots',exist_ok=True)
@@ -22,10 +22,11 @@ MOCK='(()=>{'+MOCK+'})();'
 with sync_playwright() as p:
     b=p.chromium.launch(channel='chrome'); errs=[]
     zone='Etc/GMT%+d'%(time.gmtime().tm_hour-14)  # always early afternoon, so today has data at any hour the tests run
-    def page(w,h,dark=False,mock=False,url=U):
+    def page(w,h,dark=False,mock=False,url=U,zone=zone):
         c=b.new_context(viewport={'width':w,'height':h},color_scheme='dark' if dark else 'light',accept_downloads=True,has_touch=True,timezone_id=zone)
         g=c.new_page(); g.on('pageerror',lambda e:errs.append(str(e))); g.on('console',lambda m:errs.append(m.text) if m.type=='error' else None)
         if mock: g.add_init_script(MOCK)
+        if not zone: g.fly=lambda to,cdp=c.new_cdp_session(g): (cdp.send('Emulation.setTimezoneOverride',{'timezoneId':''}),cdp.send('Emulation.setTimezoneOverride',{'timezoneId':to})); g.fly('Europe/Bratislava')
         g.goto(url); return g
     tab=lambda g,t: g.click(f'nav >> text={t}')
     fits=lambda g: g.evaluate('document.documentElement.scrollWidth<=innerWidth')
@@ -101,7 +102,7 @@ with sync_playwright() as p:
         g.evaluate("""DB.tx(['meta','nights'],'readwrite',t=>{for(const k of ['pids','days','analysis'])t.objectStore('meta').delete(k);t.objectStore('nights').clear()})""")
         g.reload(); tab(g,'Sleep'); g.wait_for_selector('text=In bed,'); assert g.inner_text('.page')==night
         # the demo opens from Ring, cannot change the real data, and leaves the way it came
-        real="Promise.all(['meta','events','anchors','nights'].map(s=>DB.tx(s,'readonly',t=>t.objectStore(s).getAll()))).then(x=>JSON.stringify(x))"; was=g.evaluate(real); assert len(was)>10000
+        real="Promise.all(['meta','events','anchors','nights'].map(s=>DB.tx(s,'readonly',t=>t.objectStore(s).getAll()))).then(x=>JSON.stringify([x[0].filter(m=>!m?.[0]?.zone),...x.slice(1)]))"; was=g.evaluate(real); assert len(was)>10000
         tab(g,'Ring'); g.click('text=Open demo'); g.wait_for_selector('#demo >> text=Steady sleeper'); g.wait_for_selector('text=Synced.',timeout=60000)
         g.once('dialog',lambda d:d.accept()); tab(g,'Ring'); g.click('text=Delete everything'); g.wait_for_timeout(500)
         g.click('#leave'); g.wait_for_selector('#demo',state='hidden'); tab(g,'Sleep'); g.wait_for_selector('text=In bed,'); assert g.inner_text('.page')==night; assert g.evaluate(real)==was,'the demo changed real data'
@@ -122,6 +123,35 @@ with sync_playwright() as p:
         for t in ('Sleep','Trends'): tab(e,t); drawn(e,f'first-{t}')
         # network is blocked by the page itself
         r=g.evaluate("fetch('https://example.com').then(()=>'LEAK',e=>'blocked')"); assert r=='blocked'
+    if 'travel' in PART:
+        # nights keep the clock of the place where they were slept, whatever the device's time zone is now
+        g=page(390,844,mock=True,zone=None); g.click('text=Set up ring'); g.click('text=Connect ring'); g.wait_for_selector('text=Connected. Save',timeout=30000)
+        with g.expect_download(): g.click('text=Save key file')
+        g.click('text=Install key and sync'); g.wait_for_selector('text=Synced.',timeout=60000)
+        # the list of zones to choose from is hidden behind the chosen one, so it is left out
+        page_text=lambda g: re.sub(r'(tap to change\n[^\n]+)\n.*?\n\n',r'\1\n\n',g.inner_text('.page'),flags=re.S)
+        # the latest pulse is only minutes old, which no real flight is, so its time is left out too
+        def screens(g):
+            out=[]; tab(g,'Sleep'); g.wait_for_selector('text=In bed,')
+            for _ in range(3): out.append(page_text(g)); g.click('[aria-label="Previous night"]'); g.wait_for_timeout(300)
+            tab(g,'Today'); g.wait_for_selector('.wallet'); out.append(g.inner_text('main')); card(g,'Pulse'); out.append(re.sub(r'(Latest pulse\nat )[\d:]+',r'\1',g.inner_text('.page'))); back(g); tab(g,'Trends'); out.append(g.inner_text('main')); tab(g,'Sleep'); g.evaluate("pick(null)"); return out
+        bare=lambda x: [t.replace(', Bratislava time','').replace(', UTC+1 time','').replace('UTC+1','Bratislava') for t in x]
+        home=screens(g); assert 'Bratislava' in home[0] and 'Bratislava time' not in home[0],home[0]
+        g.fly('Europe/Sofia')
+        g.evaluate("document.dispatchEvent(new Event('visibilitychange'))"); g.wait_for_selector('text=Bratislava time');
+        there=screens(g); assert 'Bratislava time' in there[0] and bare(there)==home,(there,home); drawn(g,'travel-sleep')
+        g.reload(); assert screens(g)==there
+        # data from before zones were stored: the ring's own clock record still knows
+        g.evaluate("DB.tx('meta','readwrite',t=>{t.objectStore('meta').delete('zones');t.objectStore('meta').put(2,'analysis')})"); g.reload(); got=screens(g); assert 'UTC+1 time' in got[0] and bare(got)==home,(got,home)
+        # and if the ring kept none, the night can be put right by hand, and the ones before it follow
+        g.evaluate("""(async()=>{const a=(await DB.all('events',S.pids[0])).filter(e=>e.tag===0x42);await DB.tx(['events','meta'],'readwrite',t=>{for(const e of a){t.objectStore('events').delete([e.pid,e.ds,e.tag,e.h]);t.objectStore('events').put({...e,h:e.h.slice(0,-2)+'00'})}t.objectStore('meta').delete('zones');t.objectStore('meta').put(2,'analysis')})})()""")
+        g.reload(); got=screens(g); assert 'Sofia' in got[0] and got[0]!=home[0]; drawn(g,'travel-wrong')
+        g.locator('.zone select').focus(); assert g.locator('.zone option').count()>300; g.locator('.zone select').select_option('Europe/Bratislava'); g.wait_for_selector('text=This night is shown in Bratislava time.'); assert screens(g)==there; drawn(g,'travel-fixed'); g.locator('.zone').scroll_into_view_if_needed(); drawn(g,'travel-zone')
+        g.reload(); assert screens(g)==there; tab(g,'Ring')
+        with g.expect_download() as d: g.click('text=Export data')
+        f=page(390,844,zone='Asia/Tokyo'); f.wait_for_selector('text=No ring'); tab(f,'Ring')
+        with f.expect_file_chooser() as c: f.click('button:has-text("Import data")')
+        c.value.set_files(d.value.path()); f.wait_for_selector('text=records imported',timeout=30000); tab(f,'Sleep'); f.wait_for_selector('text=In bed,'); got=page_text(f); assert got.split('\n')[1:]==there[0].split('\n')[1:],(got,there[0])  # it can be the next day there
     if 'moves' in PART:
         # movement: the graphics chip is played by the processor here
         b.close(); b=p.chromium.launch(args=['--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist'])

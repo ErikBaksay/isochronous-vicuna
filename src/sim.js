@@ -63,7 +63,7 @@ class SimRing {
       case 0x0c: return this.authed ? this.say(0x0d, 6, this.scene.battery ?? 87, 0, 0, 0, 0xf0, 0x0f) : null;
       case 0x18: { const s = new TextEncoder().encode(p[0] === 8 ? 'DEMO00000000' : 'ORE_06'); return this.say(0x19, s.length + 1, 0, s); }
       case 0x24: if (this.key) return this.say(0x25, 1, 1); this.key = p; return this.say(0x25, 1, 0);
-      case 0x12: this.events.push({ ds: this.now(), tag: 0x42, b: cat(b.slice(2, 6), [0, 0, 0, 0, 2]) }); return this.say(0x13, 0);
+      case 0x12: this.events.push({ ds: this.now(), tag: 0x42, b: Uint8Array.from(b.slice(2, 11)) }); return this.say(0x13, 0);
       case 0x16: return this.say(0x17, 1, 0);
       case 0x1c: return this.say(0x1d, 1, 0);
       case 0x28: return this.say(0x29, 1, 0);

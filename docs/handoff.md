@@ -1,6 +1,6 @@
 # Handoff: isochronous-vicuna
 
-State on 26 December 2026: the full app is built in the Canyon design, with a demo that runs without a ring. A real Ring 4 (firmware 2.9.9) connects, pairs, takes the key, syncs and measures live pulse. **No real night has been recorded yet**, so everything about sleep is only checked against the simulated ring.
+State on 26 December 2026: the full app is built in the Canyon design, with a demo that runs without a ring. A real Ring 4 (firmware 2.9.9) connects, pairs, takes the key, syncs and measures live pulse. **The first real nights are in**, but their log has not been checked yet, so everything about sleep is only checked against the simulated ring.
 
 ## Goal
 
@@ -51,7 +51,10 @@ Possible later step: Angular + Capacitor APK, if background sync is needed. `src
 - Raw bytes are kept, so new decoders work on old data without syncing again. Raise `ANALYSIS` in `src/app.js` when `analyse()` changes: stored nights are then worked out again on the next start.
 - `pid` is one ring set-up or one imported stretch. `pids` lists all of them; the screens merge them.
 - `S.day` is the day shown on Today and Sleep, null for the newest. Pulse for a past day is worked out from the raw records when it is opened (`pulseOf()`), so it also works on days without a night.
-- Import accepts only the app's own export. A jump in ring time (reboot) starts a new `pid`, so times stay right. Importing twice adds nothing.
+- **Times are shown on the clock of the place where they happened**, never converted to where the device is now. `meta.zones` is a log of where the device was (`{ t, zone }`, written at each sync and each time the app comes to the front; `you` marks a zone set by hand for one night). `makePlace()` reads it: a moment takes the last zone before it, a night takes the next one only when the app was opened there within three hours of waking. Each night stores its `zone`, and its `day` follows from it.
+- For syncs before this log existed the zone comes from the last byte of `0x42` (half hours, shown as UTC+1). Not confirmed that a real ring keeps it; 0 counts as unknown. The row "Time zone" on Sleep puts a night right by hand.
+- Use `clockText(t, zone)`, `place.day(t)`, `dayId(t, zone)` for anything from the past. Never `getHours()` or `toLocaleTimeString()`.
+- Import accepts only the app's own export. The zone log is in it, as rows of type `zone`. A jump in ring time (reboot) starts a new `pid`, so times stay right. Importing twice adds nothing.
 - `sw.js` loads the newest version first and uses the saved copy when offline or after 3 seconds. It only touches the app's own files.
 - The log never holds the key, nonce, serial number or health values. Keep it that way.
 - Repo and page are public: never commit ring keys, exports or screenshots with real data.

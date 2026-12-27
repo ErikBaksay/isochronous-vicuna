@@ -8,8 +8,11 @@ const el = (t, a = {}, ...kids) => {
   n.append(...kids.flat().filter(x => x !== null && x !== undefined && x !== false)); return n;
 };
 const svg = (t, a = {}, ...kids) => { const n = document.createElementNS('http://www.w3.org/2000/svg', t); for (const k in a) n.setAttribute(k, a[k]); n.append(...kids); return n; };
-const clockText = u => new Date(u * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-const dateText = u => new Date(u * 1000).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
+/* Times are written as the clock showed them where they happened. */
+let place = makePlace();
+const clockText = (t, zone = place.at(t)) => local(t, zone).slice(11, 16);
+const dayText = id => when(id, { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
+const dateText = (t, zone = place.at(t)) => dayText(dayId(t, zone));
 const span = s => { const m = Math.round(s / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
 const num = (v, d = 0) => v === null || v === undefined || Number.isNaN(v) ? null : v.toFixed(d);
 
@@ -82,7 +85,7 @@ class BleLink {
 }
 
 /* ---------- State ---------- */
-const S = { cfg: null, ring: null, link: null, device: null, busy: '', live: null, bpm: null, info: {}, modes: {}, hr: [], nights: [], days: {}, pids: [], tab: 'Today', day: null, card: null, back: 0, pulse: new Map(), period: 'Week', open: new Set(), step: 1, draft: null, showAll: false, saved: false };
+const S = { cfg: null, ring: null, link: null, device: null, busy: '', live: null, bpm: null, info: {}, modes: {}, hr: [], nights: [], days: {}, zones: [], pids: [], tab: 'Today', day: null, card: null, back: 0, pulse: new Map(), period: 'Week', open: new Set(), step: 1, draft: null, showAll: false, saved: false };
 const lines = [];
 /* The log holds step names and results only. Never the key, the challenge, the serial or any health value. */
 function log(t) { lines.push(`${new Date().toLocaleTimeString('en-GB')} ${t}`); if (lines.length > 600) lines.shift(); const p = $('#log'); if (p) p.textContent = lines.join('\n'); }
@@ -177,19 +180,21 @@ async function sync(ring) {
   S.info.fw ||= await ring.firmware(); S.info.battery = await ring.battery();
   await ring.one(REQ.flush(), 0x29, 'sleep analysis');
   for (const f of [F.DAY_HR, F.SPO2, F.REST_HR]) S.modes[f] = await ring.mode(f);
-  const before = cfg.cursor; let top = 0; const seen = {}, now = () => Math.floor(Date.now() / 1000);
+  const before = cfg.cursor; let top = 0; const seen = {}, rung = [], now = () => Math.floor(Date.now() / 1000);
   const { total } = await ring.drain(cfg.cursor, async (events, next, left, sum) => {
     for (const e of events) { seen[e.tag] = (seen[e.tag] || 0) + 1; top = Math.max(top, e.ds); }
     await DB.tx(['events', 'anchors', 'meta'], 'readwrite', t => {
       for (const e of events) {
         t.objectStore('events').put({ pid: cfg.pid, ds: e.ds, tag: e.tag, h: hex(e.b) });
-        const u = decode(e.tag, e.b)?.unix;
-        if (u > 1.7e9 && u < now() + 86400) t.objectStore('anchors').put({ pid: cfg.pid, ds: e.ds, unix: u });
+        const { unix: u, zone } = decode(e.tag, e.b) || {};
+        if (u > 1.7e9 && u < now() + 86400) { t.objectStore('anchors').put({ pid: cfg.pid, ds: e.ds, unix: u }); if (zone != null) rung.push({ t: u, zone }); }
       }
       cfg.cursor = next; t.objectStore('meta').put(cfg, 'cfg');
     });
     say(`Reading the ring: ${sum} records, ${Math.ceil(left / 1024)} KB left…`);
   });
+  /* This sync is written down by name. The rest came from other devices with the same key. */
+  await keepZones([...rung.filter(x => x.t < now() - 600), ...zoneNow()]);
   if (total && !seen[0x42]) await DB.tx('anchors', 'readwrite', t => { t.objectStore('anchors').put({ pid: cfg.pid, ds: top, unix: now() }); });
   cfg.last = now(); cfg.battery = S.info.battery; cfg.fw = S.info.fw; await DB.set('cfg', cfg);
   log(`history: ${total} new. ${Object.entries(seen).map(([t, n]) => `0x${(+t).toString(16)}×${n}`).join(' ')}`);
@@ -198,17 +203,40 @@ async function sync(ring) {
 }
 const doSync = () => run('Syncing', async () => { S.live?.abort(); const ring = await connect(); await ring.login(unhex(S.cfg.key)); return sync(ring); });
 
+/* Remembers where this device is. Asked again whenever the app comes to the front: it may have travelled. */
+const zoneNow = () => { HERE = deviceZone(); return [{ t: Math.floor(Date.now() / 1000), zone: HERE }]; };
+async function keepZones(list) { for (const x of list) S.zones = addZone(S.zones, x.t, x.zone, x.you); place = makePlace(S.zones); await DB.set('zones', S.zones); }
+/* The ring keeps the zone of every sync with its clock record, also from before this app wrote it down. */
+async function oldZones() {
+  const out = [];
+  for (const pid of S.pids) for (const a of await DB.all('anchors', pid)) {
+    const rows = await DB.tx('events', 'readonly', t => t.objectStore('events').getAll(IDBKeyRange.bound([pid, a.ds, 0x42], [pid, a.ds, 0x43])));
+    for (const r of rows) { const d = decode(r.tag, unhex(r.h)); if (d?.zone != null && d.unix === a.unix) out.push({ t: d.unix, zone: d.zone }); }
+  }
+  return out;
+}
+/* You say where a night was. Days and nights around it can change with it, so all of them are worked out again. */
+const setZone = (n, zone) => run('Changing the time zone', async () => {
+  S.zones = S.zones.filter(x => !x.you || x.t < n.start - 3600 || x.t > n.end);
+  await keepZones([{ t: Math.round(n.start), zone, you: true }]); await DB.set('analysis', 0);
+  for (const p of S.pids) await digest(p, 0); await DB.set('analysis', ANALYSIS); await load();
+  const at = S.nights.find(x => Math.abs(x.end - n.end) < 3600); if (S.day && at) S.day = at.day;
+  return `This night is shown in ${zoneName(zone, n.end)}${typeof zone === 'number' ? '' : ' time'}.`;
+});
+
 const parse = rows => rows.map(r => ({ ds: r.ds, tag: r.tag, b: unhex(r.h) }));
 /* Works out nights and days from the stored records, ten days at a time so a long history fits in memory.
    A night or day that began before the first record read is skipped: half of it would replace the full one. */
 async function digest(pid, from) {
   const clock = makeClock(await DB.all('anchors', pid)), end = await DB.last(pid), step = 8640000, days = await DB.get('days') || {};
+  if (!from) for (const id in days) if (days[id].pid === pid) delete days[id];
   for (let a = from; a <= end; a += step) {
     const rows = await DB.range('events', pid, a, a + step + 1300000); if (!rows.length) continue;
-    const r = analyse(parse(rows), clock), t0 = a ? clock(a) : 0, t1 = clock(a + step), last = a + step > end;
+    const r = analyse(parse(rows), clock, place), t0 = a ? clock(a) : 0, t1 = clock(a + step), last = a + step > end;
     const mine = t => t >= t0 && (last || t < t1);
-    await DB.tx('nights', 'readwrite', t => { for (const n of r.nights) if (mine(n.start)) t.objectStore('nights').put({ pid, ...n }); });
-    for (const [id, d] of r.days) if (mine(dayStart(id)) || !a) days[id] = days[id] && days[id].pid !== pid && days[id].steps > d.steps ? days[id] : { pid, ...d };
+    const fresh = r.nights.filter(n => mine(n.start)), gone = (await DB.all('nights', pid)).filter(n => mine(n.start) && !fresh.some(x => x.day === n.day));
+    await DB.tx('nights', 'readwrite', t => { const s = t.objectStore('nights'); for (const n of gone) s.delete([pid, n.day]); for (const n of fresh) s.put({ pid, ...n }); });
+    for (const [id, d] of r.days) if (mine(dayStart(id, place.at(Date.parse(`${id}T12:00:00Z`) / 1000))) || !a) days[id] = days[id] && days[id].pid !== pid && days[id].steps > d.steps ? days[id] : { pid, ...d };
   }
   await DB.set('days', days);
 }
@@ -224,11 +252,11 @@ async function load() {
 
 /* Every five minute pulse of one calendar day, worked out from the raw records of all ring setups. */
 async function pulseOf(day) {
-  const from = dayStart(day), to = dayStart(shift(day, 1)), found = new Map();
+  const noon = Date.parse(`${day}T12:00:00Z`) / 1000, from = noon - 97200, to = noon + 97200, found = new Map();
   for (const pid of S.pids) {
     const clock = makeClock(await DB.all('anchors', pid)), end = await DB.last(pid); if (end < 0) continue;
     const at = t => { let lo = 0, hi = end + 1; while (lo < hi) { const m = (lo + hi) >>> 1; if (clock(m) < t) lo = m + 1; else hi = m; } return lo; };
-    for (const [t, v] of analyse(parse(await DB.range('events', pid, at(from - 7200), at(to + 7200))), clock).hr) if (t >= from && t < to && !found.has(t)) found.set(t, v);
+    for (const [t, v] of analyse(parse(await DB.range('events', pid, at(from - 7200), at(to + 7200))), clock).hr) if (place.day(t) === day && !found.has(t)) found.set(t, v);
   }
   return [...found].sort((a, b) => a[0] - b[0]);
 }
@@ -265,14 +293,15 @@ const KEY_FILE = DEMO ? 'demo-key.txt' : 'ring-key.txt';
 function save(name, text, type = 'text/plain') { const a = el('a', { href: URL.createObjectURL(new Blob([].concat(text), { type })), download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
 async function copy(text, what) { try { await navigator.clipboard.writeText(text); say(`${what} copied.`); return true; } catch { say(`Could not copy the ${what.toLowerCase()}. Use the file instead.`, true); return false; } }
 const exportAll = () => run('Preparing the file', async () => {
-  const out = [CSV_HEAD + '\n']; let n = 0;
+  const out = [CSV_HEAD + '\n', ...zoneRows(S.zones).map(x => x + '\n')]; let n = 0;
   for (const pid of S.pids) { const rows = await DB.all('events', pid); if (rows.length) out.push(toCsv(rows, makeClock(await DB.all('anchors', pid))).join('\n') + '\n'); n += rows.length; }
   save(`${DEMO ? 'demo' : 'ring'}-data-${dayId(Date.now() / 1000)}.csv`, out, 'text/csv');
   return `${n} records exported.`;
 });
 const importFile = () => { const f = el('input', { type: 'file', accept: '.csv,text/csv,text/plain', id: 'file', hidden: true }); f.addEventListener('change', () => { if (f.files[0]) importAll(f.files[0]); f.remove(); }); $('#file')?.remove(); document.body.append(f); f.click(); };
 const importAll = file => run('Reading the file', async () => {
-  const { parts, bad } = fromCsv(await file.text()); let n = 0;
+  const { parts, bad, zones } = fromCsv(await file.text()); let n = 0;
+  await keepZones([...zones, ...parts.flatMap(p => p.rows).filter(r => r.tag === 0x42).map(r => decode(r.tag, unhex(r.h))).filter(d => d?.zone != null && d.unix > 1.7e9 && d.unix < Date.now() / 1000 + 86400).map(d => ({ t: d.unix, zone: d.zone }))]);
   for (const part of parts) {
     /* Same ring, same setup: ring time and real time line up with what is stored. Otherwise keep it apart. */
     let pid, old = [];
@@ -310,10 +339,10 @@ const round = n => (n < 1000 ? Math.round(n / 50) * 50 : Math.round(n / 100) * 1
 const long = n => n.end - n.start;
 const asleep = n => n.stages ? [...n.stages].filter(c => c !== '3').length * 300 : null;
 const lowAt = n => n.hr?.length ? n.hr.reduce((a, b) => b[1] < a[1] ? b : a)[0] : null;
-const when = (id, o) => new Date(`${id}T12:00:00`).toLocaleDateString('en-GB', o);
+const when = (id, o) => new Date(`${id}T12:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'UTC', ...o });
 const dayName = id => `${id === today() ? 'Today' : id === shift(today(), -1) ? 'Yesterday' : when(id, { weekday: 'long' })}${id > shift(today(), -2) ? ',' : ''} ${when(id, { day: 'numeric', month: 'long' })}${id.slice(0, 4) === today().slice(0, 4) || id > shift(today(), -300) ? '' : ` ${id.slice(0, 4)}`}`;
-const firstDay = () => [...S.nights.map(n => n.day), ...Object.keys(S.days), ...(S.hr.length ? [dayId(S.hr[0][0])] : []), today()].sort()[0];
-const shift = (id, d) => { const x = new Date(`${id}T12:00:00`); x.setDate(x.getDate() + d); return dayId(x / 1000); };
+const firstDay = () => [...S.nights.map(n => n.day), ...Object.keys(S.days), ...(S.hr.length ? [place.day(S.hr[0][0])] : []), today()].sort()[0];
+const shift = (id, d) => new Date(Date.parse(`${id}T12:00:00Z`) + d * 864e5).toISOString().slice(0, 10);
 
 /* Sizes that charts need in pixels. The same numbers are in style.css. */
 function view() {
@@ -354,35 +383,35 @@ function compared(i) {
 }
 /* When most of the deep sleep was over, if that was early in the night. */
 function sleepWords(n) {
-  if (!n.stages) return n.low ? `Your pulse settled to ${num(n.low)}${lowAt(n) ? ` at ${clockText(lowAt(n))}` : ''}.` : 'The ring sent no pulse for this night.';
+  if (!n.stages) return n.low ? `Your pulse settled to ${num(n.low)}${lowAt(n) ? ` at ${clockText(lowAt(n), n.zone)}` : ''}.` : 'The ring sent no pulse for this night.';
   const N = n.stages.length, at = [...n.stages].flatMap((c, i) => c === '0' ? [i] : []), awake = [...n.stages].filter(c => c === '3').length;
   if (awake / N > .13) return `A restless night, awake for about ${tight(span(awake * 300))}.`;
   if (at.length / N < .06) return 'There was little deep sleep this time.';
   const most = at[Math.ceil(at.length * .7) - 1] + 1; if (most / N > .56) return 'Your deep sleep was spread through the night.';
-  return `Most of your deep sleep came before ${clockText(Math.ceil((n.start + most * 300) / 1800) * 1800)}.`;
+  return `Most of your deep sleep came before ${clockText(Math.ceil((n.start + most * 300) / 1800) * 1800, n.zone)}.`;
 }
 
 /* ---------- Charts ---------- */
 /* Evens out the five minute steps so the line reads as one movement. */
 function soft(hr) { return hr.map(([t], i) => { let s = 0, w = 0; for (let j = Math.max(0, i - 3); j <= Math.min(hr.length - 1, i + 3); j++) { if (Math.abs(hr[j][0] - t) > 1500) continue; const k = Math.exp(-((j - i) ** 2) / 4); s += k * hr[j][1]; w += k; } return [t, s / w]; }); }
-function hours(start, end, w) {
-  const d = new Date(start * 1000), out = [], X = t => (t - start) / (end - start) * w, every = end - start > 50400 ? 4 : 2; d.setMinutes(0, 0, 0);
-  for (let i = 0; i < 25; i++) { d.setHours(d.getHours() + 1); const t = d / 1000; if (t < end && d.getHours() % every === 0 && X(t) > 20 && X(t) < w - 20) out.push(el('span', { style: `left:${X(t).toFixed(1)}px` }, clockText(t))); }
+function hours(start, end, w, zone) {
+  const out = [], X = t => (t - start) / (end - start) * w, every = end - start > 50400 ? 4 : 2; let last = -40;
+  for (let t = Math.ceil(start / 900) * 900; t < end; t += 900) { const x = X(t), c = clockText(t, zone); if (c.endsWith(':00') && c.slice(0, 2) % every === 0 && x > 20 && x < w - 20 && x - last > 40) { last = x; out.push(el('span', { style: `left:${x.toFixed(1)}px` }, c)); } }
   return el('div', { class: 'hours', 'aria-hidden': 'true' }, out);
 }
 /* Pulse over time. Drag along it to read any moment; letting go returns to the lowest point. */
-function heartLine({ hr, start, end }, w, name) {
+function heartLine({ hr, start, end, zone }, w, name) {
   const s = soft(soft(hr)), low = hr.reduce((b, p, i) => p[1] < hr[b][1] ? i : b, 0), dip = hr[low][1] - s[low][1];
   for (const p of s) p[1] += dip * Math.exp(-(((p[0] - hr[low][0]) / 900) ** 2)); /* the line goes through the real lowest reading */
   const v = s.map(p => p[1]), lo = Math.min(...v), hi = Math.max(lo + 10, ...v);
   const pts = s.map(([t, b]) => [3 + (t - start) / (end - start) * (w - 6), 34 + (hi - b) / (hi - lo) * 78, t]), g = svg('svg', { width: w, height: 122, viewBox: `0 0 ${w} 122`, role: 'img', 'aria-label': name });
   g.append(svg('path', { class: 'draw', pathLength: 1, d: pts.map((q, i) => `${i && q[2] - pts[i - 1][2] < 2400 ? 'L' : 'M'}${q[0].toFixed(1)} ${q[1].toFixed(1)}`).join(''), fill: 'none', stroke: 'currentColor', 'stroke-width': 3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
   const dot = svg('circle', { r: 7, fill: '#3a1408', stroke: '#f6e6d2', 'stroke-width': 3 }), text = svg('text', { 'text-anchor': 'middle' }); g.append(dot, text);
-  const put = i => { const [x, y, t] = pts[i], c = Math.min(w - 42, Math.max(42, x)); dot.setAttribute('cx', x); dot.setAttribute('cy', y); text.setAttribute('x', c); text.setAttribute('y', Math.max(15, Math.min(y, ...pts.filter(q => Math.abs(q[0] - c) < 46).map(q => q[1])) - 15)); text.textContent = `${num(hr[i][1])} at ${clockText(t)}`; };
-  const box = el('div', { class: 'line' }, g, hours(start, end, w)), at = e => { const x = e.clientX - box.getBoundingClientRect().left; let b = 0; pts.forEach((q, i) => { if (Math.abs(q[0] - x) < Math.abs(pts[b][0] - x)) b = i; }); put(b); };
+  const put = i => { const [x, y, t] = pts[i], c = Math.min(w - 42, Math.max(42, x)); dot.setAttribute('cx', x); dot.setAttribute('cy', y); text.setAttribute('x', c); text.setAttribute('y', Math.max(15, Math.min(y, ...pts.filter(q => Math.abs(q[0] - c) < 46).map(q => q[1])) - 15)); text.textContent = `${num(hr[i][1])} at ${clockText(t, zone)}`; };
+  const box = el('div', { class: 'line' }, g, hours(start, end, w, zone)), at = e => { const x = e.clientX - box.getBoundingClientRect().left; let b = 0; pts.forEach((q, i) => { if (Math.abs(q[0] - x) < Math.abs(pts[b][0] - x)) b = i; }); put(b); };
   for (const k of ['pointermove', 'pointerdown']) box.addEventListener(k, at); for (const k of ['pointerleave', 'pointercancel']) box.addEventListener(k, () => put(low)); put(low); return box;
 }
-const nightLine = (n, w) => n.hr?.length > 5 && el('section', { class: 'panel' }, el('h2', {}, 'Pulse through the night'), heartLine(n, w - 20, `Pulse through the night, lowest ${num(n.low)} at ${clockText(lowAt(n))}`));
+const nightLine = (n, w) => n.hr?.length > 5 && el('section', { class: 'panel' }, el('h2', {}, 'Pulse through the night'), heartLine(n, w - 20, `Pulse through the night, lowest ${num(n.low)} at ${clockText(lowAt(n), n.zone)}`));
 
 const LAYERS = [['Deep', 0, '#451634'], ['Light', 1, '#a34a5c'], ['REM', 2, '#e5743d'], ['Awake', 3, '#dc9b34']];
 function stagesBox(n, w) {
@@ -417,16 +446,16 @@ function spark(v) {
 /* Everything the screens need to know about one day. */
 function dayFacts() {
   const past = S.day, id = past || today(), i = past ? S.nights.findIndex(n => n.day === past) : S.nights.length ? 0 : -1, n = S.nights[i], day = S.days[id], now = Date.now() / 1000;
-  const hr = past ? S.pulse.get(past) || [] : S.hr.filter(([t]) => dayId(t) === id), v = hr.map(x => x[1]), last = S.hr.at(-1);
+  const hr = past ? S.pulse.get(past) || [] : S.hr.filter(([t]) => place.day(t) === id), v = hr.map(x => x[1]), last = S.hr.at(-1);
   return { past, id, i, n, day, hr, v, last, range: v.length > 0 && `${num(Math.min(...v))} to ${num(Math.max(...v))}`, lastAt: last && (last[0] > now - 64800 ? `at ${clockText(last[0])}` : dateText(last[0])), late: n && n.day !== id };
 }
 /* Number and note of each card. The page behind a card starts with the same number. */
 function facts(f, name) {
-  const { n, i, day, v, last, past } = f, of = f.late ? `night to ${dateText(n.end)}` : '';
-  if (name === 'Sleep') return n ? [span(long(n)), of || `${clockText(n.start)} to ${clockText(n.end)}`] : ['–', past ? 'no night stored' : 'after your first night'];
+  const { n, i, day, v, last, past } = f, of = f.late ? `night to ${dayText(n.day)}` : '';
+  if (name === 'Sleep') return n ? [span(long(n)), of || `${clockText(n.start, n.zone)} to ${clockText(n.end, n.zone)}`] : ['–', past ? 'no night stored' : 'after your first night'];
   if (name === 'Steps') return day ? [round(day.steps), `${day.active} active minutes`] : ['–', past ? 'nothing stored' : 'nothing yet today'];
   if (name === 'Variability') return n?.hrv != null ? [show('hrv', n.hrv), of || versus('hrv', i) + (versus('hrv', i).startsWith('usually') ? ' ms' : '') || 'last night'] : ['–', past ? 'no night stored' : 'after your first night'];
-  return n?.low != null ? [num(n.low), lowAt(n) ? `lowest, at ${clockText(lowAt(n))}` : 'lowest'] : past ? v.length ? [num(median(v)), 'typical'] : ['–', 'nothing stored'] : last ? [num(last[1]), `last, ${f.lastAt}`] : ['–', 'nothing yet'];
+  return n?.low != null ? [num(n.low), lowAt(n) ? `lowest, at ${clockText(lowAt(n), n.zone)}` : 'lowest'] : past ? v.length ? [num(median(v)), 'typical'] : ['–', 'nothing stored'] : last ? [num(last[1]), `last, ${f.lastAt}`] : ['–', 'nothing yet'];
 }
 function openCard(name, from) {
   if (name === 'Sleep') return morph(from, () => { S.tab = 'Sleep'; S.card = null; });
@@ -474,7 +503,7 @@ function welcome() {
 function todayScreen() {
   if (!S.cfg && !S.nights.length) return welcome();
   if (S.card) return { Pulse: pulsePage, Steps: stepsPage, Variability: calmPage }[S.card]();
-  const f = dayFacts(), behind = S.cfg && (!S.cfg.last || dayId(S.cfg.last) <= f.id) && (f.late || (f.past && !f.n));
+  const f = dayFacts(), behind = S.cfg && (!S.cfg.last || place.day(S.cfg.last) <= f.id) && (f.late || (f.past && !f.n));
   return plain('Today', [dates(f.id, f.id > firstDay() && shift(f.id, -1), f.past && shift(f.id, 1), 'day'), sentence(f), behind && el('p', { class: 'lead small' }, 'Sync the ring to get the rest of it.')],
     [wallet(f), f.past ? quiet('Back to today', () => pick(null), { class: 'btn soft big wide', disabled: false }) : measure()]);
 }
@@ -482,9 +511,9 @@ function todayScreen() {
 /* ---------- The pages behind the cards ---------- */
 const cardTop = f => dates(f.id, f.id > firstDay() && shift(f.id, -1), f.past && shift(f.id, 1), 'day');
 function pulsePage() {
-  const f = dayFacts(), { n, i, hr, v, last, past } = f, w = view().sheet, [big, note] = facts(f, 'Pulse'), byHour = new Map(); for (const [t, x] of hr) { const k = Math.floor(t / 3600) * 3600; if (!byHour.has(k)) byHour.set(k, []); byHour.get(k).push(x); }
+  const f = dayFacts(), { n, i, hr, v, last, past } = f, w = view().sheet, [big, note] = facts(f, 'Pulse'), byHour = new Map(); for (const [t, x] of hr) { const o = offset(place.at(t), t), k = Math.floor((t + o) / 3600) * 3600 - o; if (!byHour.has(k)) byHour.set(k, []); byHour.get(k).push(x); }
   const u = n && usual('low', i), d = u ? Math.round(n.low) - Math.round(u) : 0;
-  return cover('Pulse', 'pulse', { top: cardTop(f), big, close: true, under: [note === 'typical' ? 'typical pulse of the day' : `${note[0].toUpperCase()}${note.slice(1)}`, f.late && `night to ${dateText(n.end)}`] },
+  return cover('Pulse', 'pulse', { top: cardTop(f), big, close: true, under: [note === 'typical' ? 'typical pulse of the day' : `${note[0].toUpperCase()}${note.slice(1)}`, f.late && `night to ${dayText(n.day)}`] },
     el('h2', { class: 'claim' }, u ? Math.abs(d) <= KEYS.low[3] ? 'Your pulse came down as far as it usually does.' : `Your lowest pulse was ${Math.abs(d)} ${d > 0 ? 'above' : 'below'} your usual ${num(u)}.` : v.length ? `Your pulse ran from ${f.range} during the day.` : last && !past ? 'Wear the ring to see your pulse through the day.' : 'No pulse was stored for this day.'),
     n && nightLine(n, w), hr.length > 5 && el('section', { class: 'panel' }, el('h2', {}, 'Pulse through the day'), heartLine({ hr, start: hr[0][0], end: hr.at(-1)[0] }, w - 20, `Pulse through the day, ${f.range}`)),
     list(v.length > 0 && row('Typical pulse', num(median(v)), `${past ? 'this day' : 'today'}, ${f.range}`), !past && last && row('Latest pulse', num(last[1]), f.lastAt), n?.avg != null && row(KEYS.avg[0], num(n.avg), `at night, ${versus('avg', i) || 'nothing to compare yet'}`)),
@@ -500,14 +529,14 @@ function stepsPage() {
   const best = Object.entries(S.days).filter(([d]) => d <= id && d >= shift(id, -29)).sort((a, b) => b[1].steps - a[1].steps)[0], items = week(id, x => [S.days[x]?.steps, S.days[x] ? short(S.days[x].steps) : '']);
   return cover('Steps', 'steps', { top: cardTop(f), big, close: true, under: [day ? `steps, about${past ? '' : ', so far'}` : note, day && note] }, el('h2', { class: 'claim' }, words),
     items.some(x => x.v) && chart('Steps', 'seven days', bars('steps', items, w, 150)),
-    list(day && row('Active', `${day.active} min`, 'a brisk walk or more'), u && row('Usual day', round(u), 'middle of the last two weeks'), best && row('Best day', round(best[1].steps), `${dateText(dayStart(best[0]) + 43200)}, last 30 days`)),
+    list(day && row('Active', `${day.active} min`, 'a brisk walk or more'), u && row('Usual day', round(u), 'middle of the last two weeks'), best && row('Best day', round(best[1].steps), `${dayText(best[0])}, last 30 days`)),
     el('p', { class: 'small' }, 'The ring sends how much you move, not steps. The app turns that into a walking pace, so cycling or housework can count wrongly.'));
 }
 function calmPage() {
   const f = dayFacts(), { n, i, id, past } = f, w = view().sheet, [big] = facts(f, 'Variability'), u = n && usual('hrv', i), d = u && n.hrv != null ? n.hrv - u : 0, night = x => S.nights.find(y => y.day === x)?.hrv;
   const words = n?.hrv == null ? past ? 'No sleep was stored for this day.' : 'Wear the ring to bed, then sync in the morning.' : !u ? 'Your usual shows here after a few nights.' : Math.abs(d) <= KEYS.hrv[3] ? 'Right where it usually is for you.' : d > 0 ? 'Higher than usual, often a sign of good rest.' : 'Lower than usual. Strain, alcohol or a cold can do that.';
   const items = week(n?.day || id, x => [night(x), night(x) == null ? '' : num(night(x))]);
-  return cover('Variability', 'calm', { top: cardTop(f), big, close: true, under: [n?.hrv != null && 'heart rate variability asleep', n && (f.late ? `night to ${dateText(n.end)}` : u && `usually ${num(u)} ms`)] }, el('h2', { class: 'claim' }, words),
+  return cover('Variability', 'calm', { top: cardTop(f), big, close: true, under: [n?.hrv != null && 'heart rate variability asleep', n && (f.late ? `night to ${dayText(n.day)}` : u && `usually ${num(u)} ms`)] }, el('h2', { class: 'claim' }, words),
     items.some(x => x.v) && chart('Variability', 'seven nights, ms', bars('calm', items, w, 150)),
     n && list(['breath', 'temp', 'spo2'].map(k => row(KEYS[k][0], show(k, n[k]), versus(k, i)))),
     el('p', { class: 'small' }, 'Variability is how uneven the time between heartbeats is. Compare it only with your own usual. Oxygen is an estimate. This is not a medical device.'));
@@ -520,20 +549,36 @@ function sleepScreen() {
   const top = dates(id, S.nights.find(x => x.day < id)?.day, S.nights.findLast(x => x.day > id)?.day, 'night');
   if (!n) return cover('Sleep', 'sleep', { top, big: 'No night' }, el('h2', { class: 'claim' }, 'No sleep was stored for this day.'));
   const w = view().sheet, s = asleep(n), v = (n.hr || []).map(x => x[1]);
-  return cover('Sleep', 'sleep', { top, big: span(long(n)), under: [`In bed, ${clockText(n.start)} to ${clockText(n.end)}`, s && `Asleep about ${span(s)}`] },
+  return cover('Sleep', 'sleep', { top, big: span(long(n)), under: [`In bed, ${clockText(n.start, n.zone)} to ${clockText(n.end, n.zone)}${away(n) ? `, ${zoneName(n.zone, n.end)} time` : ''}`, s && `Asleep about ${span(s)}`] },
     el('h2', { class: 'claim' }, sleepWords(n)), stagesBox(n, w), nightLine(n, w),
-    list(row(KEYS.avg[0], show('avg', n.avg), [versus('avg', i), v.length && `${num(Math.min(...v))} to ${num(Math.max(...v))}`].filter(Boolean).join(', ')), ['hrv', 'breath', 'temp', 'spo2'].map(k => row(KEYS[k][0], show(k, n[k]), versus(k, i)))),
+    list(row(KEYS.avg[0], show('avg', n.avg), [versus('avg', i), v.length && `${num(Math.min(...v))} to ${num(Math.max(...v))}`].filter(Boolean).join(', ')), ['hrv', 'breath', 'temp', 'spo2'].map(k => row(KEYS[k][0], show(k, n[k]), versus(k, i)))), !DEMO && zoneRow(n),
     el('p', { class: 'small' }, `${n.source === 'estimate' ? 'The ring sent no bedtime, so it is estimated from sleep readings. ' : ''}${n.stages ? 'Stages are worked out from pulse, its variability and movement. The ring does not measure them, so read them as a rough guide. ' : ''}Oxygen is an estimate. This is not a medical device.`));
+}
+
+/* Named after its city. The ring keeps only the offset, so the name comes from a place you were in with the same one. */
+function zoneName(zone, t) {
+  if (typeof zone === 'number') { const x = S.zones.find(y => typeof y.zone === 'string' && offset(y.zone, t) === zone * 60); if (x) return zoneName(x.zone, t); const m = Math.abs(zone); return `UTC${zone < 0 ? '−' : '+'}${Math.floor(m / 60)}${m % 60 ? `:${m % 60}` : ''}`; }
+  return zone.split('/').at(-1).replaceAll('_', ' ');
+}
+const away = n => n.zone != null && offset(n.zone, n.end) !== offset(HERE, n.end);
+function zoneRow(n) {
+  const now = n.zone ?? HERE, near = [...new Set([now, ...S.zones.map(x => x.zone), HERE])].filter((z, i, a) => !i || (typeof z === 'string' && zoneName(z) !== zoneName(a[0], n.end)));
+  const opt = z => el('option', { value: z, selected: z === now }, zoneName(z, n.end)), box = el('select', { 'aria-label': 'Time zone of this night', disabled: !!S.busy }, near.map(opt));
+  /* The whole list is long, so it is only built when it is about to open. */
+  const fill = () => { if (box.length > near.length) return; const all = (Intl.supportedValuesOf?.('timeZone') || []).filter(z => z.includes('/') && !near.includes(z)); if (all.length) box.append(el('optgroup', { label: 'Everywhere' }, all.sort((a, b) => zoneName(a).localeCompare(zoneName(b))).map(opt))); };
+  for (const k of ['pointerdown', 'focus']) box.addEventListener(k, fill);
+  box.addEventListener('change', () => setZone(n, /^-?\d+$/.test(box.value) ? +box.value : box.value));
+  return el('label', { class: 'item zone' }, el('span', { class: 't' }, 'Time zone', el('small', {}, 'where you slept, tap to change')), el('span', { class: 'go' }, zoneName(now, n.end)), box);
 }
 
 /* ---------- Trends ---------- */
 /* Minutes since noon, so an evening and the morning after it are on one scale. */
-const noon = t => { const d = new Date(t * 1000); return (d.getHours() * 60 + d.getMinutes() + 720) % 1440; };
+const noon = (t, zone) => { const x = clockText(t, zone); return (+x.slice(0, 2) * 60 + +x.slice(3) + 720) % 1440; };
 /* Groups for the chosen period: one per day, or one per month for the year. S.back counts whole periods into the past. */
 function groups() {
   const N = { Week: 7, Month: 30 }[S.period], end = S.nights[0].day;
   if (N) return Array.from({ length: N }, (_, i) => { const day = shift(end, i - N + 1 - S.back * N); return { day, nights: S.nights.filter(n => n.day === day) }; });
-  return Array.from({ length: 12 }, (_, i) => { const d = new Date(+end.slice(0, 4), +end.slice(5, 7) - 12 + i - S.back * 12, 1, 12), m = dayId(d / 1000).slice(0, 7); return { day: `${m}-01`, month: m, nights: S.nights.filter(n => n.day.startsWith(m)) }; });
+  return Array.from({ length: 12 }, (_, i) => { const m = new Date(Date.UTC(+end.slice(0, 4), +end.slice(5, 7) - 12 + i - S.back * 12, 1)).toISOString().slice(0, 7); return { day: `${m}-01`, month: m, nights: S.nights.filter(n => n.day.startsWith(m)) }; });
 }
 function trendsScreen() {
   if (!S.nights.length) return cover('Trends', 'steps', { top: el('p', { class: 'name' }, 'Trends'), big: 'Not yet' }, el('h2', { class: 'claim' }, 'After a few nights you can compare them here.'));
@@ -545,11 +590,11 @@ function trendsScreen() {
   const label = (x, i) => year ? d(x, { month: 'short' }).slice(0, W < 600 ? 1 : 3) : month ? (g.length - 1 - i) % 5 === 0 && String(+x.day.slice(8)) : d(x, { weekday: 'short' });
   const most = (word, v) => { const ok = g.filter(x => v(x)); if (ok.length < 2) return ''; const x = ok.reduce((a, b) => v(b) > v(a) ? b : a); return year ? `${word} in ${d(x, { month: 'long' })}` : `${word} on ${month ? d(x, { day: 'numeric', month: 'long' }) : d(x, { weekday: 'long' })}`; };
   const bed = x => x.nights.length ? mean(x.nights.map(long)) : null, clock = s => { const m = Math.round(s / 60); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; }, w = Math.floor(col), last = g.length - 1;
-  const nights = bars('sleep', g.map((x, i) => ({ v: bed(x), text: bed(x) && clock(bed(x)), label: label(x, i), on: i === last, name: x.nights.length && !year ? `Night to ${dateText(x.nights[0].end)}, ${span(bed(x))}` : '', open: x.nights.length && !year ? () => { S.day = x.day; open('Sleep'); } : null })), w, 140, 'nights');
+  const nights = bars('sleep', g.map((x, i) => ({ v: bed(x), text: bed(x) && clock(bed(x)), label: label(x, i), on: i === last, name: x.nights.length && !year ? `Night to ${dayText(x.day)}, ${span(bed(x))}` : '', open: x.nights.length && !year ? () => { S.day = x.day; open('Sleep'); } : null })), w, 140, 'nights');
   const walks = whole.length > 0 && bars('steps', g.map((x, i) => ({ v: stepsOf(x), text: short(stepsOf(x) || 0), label: label(x, i), on: i === last })), w, 140);
   const trend = (name, of, text, tip) => { const v = g.map(of).map(x => x ?? null), k = v.filter(x => x !== null); if (k.length < 2) return null; return el('div', { class: 'item trend' }, el('dt', {}, name, el('small', {}, tip || (k.length > 3 ? `usually ${text(median(k.slice(0, -1))).replace(/ .*/, '')}` : ''))), el('dd', {}, spark(v)), el('dd', { class: 'val' }, text(k.at(-1)))); };
   const of = k => x => mean(x.nights.map(n => n[k]).filter(v => v != null)), noonText = m => { const t = (Math.round(m) + 720) % 1440; return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`; };
-  const rows = [...['low', 'hrv', 'breath', 'temp', 'spo2'].map(k => trend(KEYS[k][0], of(k), v => show(k, v))), trend('Asleep', x => mean(x.nights.map(asleep).filter(v => v !== null)), span, 'estimate'), trend('To bed', x => mean(x.nights.map(n => noon(n.start))), noonText)].filter(Boolean);
+  const rows = [...['low', 'hrv', 'breath', 'temp', 'spo2'].map(k => trend(KEYS[k][0], of(k), v => show(k, v))), trend('Asleep', x => mean(x.nights.map(asleep).filter(v => v !== null)), span, 'estimate'), trend('To bed', x => mean(x.nights.map(n => noon(n.start, n.zone))), noonText)].filter(Boolean);
   const text = all.length ? ['Your nights are about ', mark('Sleep', span(mean(all.map(long)))), ' long', ...(whole.length ? [' and you walk about ', mark('Steps', round(mean(whole))), ' steps a day.'] : ['.'])] : [`No nights were stored in this ${S.period.toLowerCase()}.`];
   return plain('Trends', [arrows('period', g[0].day > oldest && move(1), S.back > 0 && move(-1), el('div', { class: 'when' }, el('span', { id: 'range' }, range))),
     el('div', { class: 'seg', role: 'group', 'aria-label': 'Period' }, ['Week', 'Month', 'Year'].map(p => el('button', { 'aria-pressed': String(p === S.period), onclick: () => { S.period = p; S.back = 0; render('new'); } }, p === S.period && el('i', {}), p))), lead(...text)],
@@ -582,9 +627,9 @@ function ringScreen() {
   if (!S.cfg) return setupScreen();
   const c = S.cfg, b = c.battery, names = { [F.DAY_HR]: ['Heart rate', 'during the day'], [F.SPO2]: ['Blood oxygen', 'at night'], [F.REST_HR]: ['Resting heart rate', 'at night'] }, last = S.hr.at(-1);
   const flip = (f, [name, note]) => el('label', { class: 'item sw' }, el('span', { class: 't' }, name, el('small', {}, note)), el('input', { type: 'checkbox', role: 'switch', checked: !!S.modes[f], disabled: S.modes[f] == null || !!S.busy, onchange: e => { const on = e.target.checked; run('Changing the sensor', async () => { const r = await S.ring.setMode(+f, on ? 1 : 0); S.modes[f] = await S.ring.mode(+f); if (r) throw new Error(`The ring refused the change (status ${r}).`); return `${name}: ${on ? 'on' : 'off'}.`; }); } }));
-  const fresh = c.last && dayId(c.last) === today(), charge = b == null ? '' : b < 25 ? 'Charge it soon. ' : b >= 60 && fresh ? 'Charged, and up to date' : '';
+  const fresh = c.last && place.day(c.last) === today(), charge = b == null ? '' : b < 25 ? 'Charge it soon. ' : b >= 60 && fresh ? 'Charged, and up to date' : '';
   return plain('Ring', [el('p', { class: 'name' }, 'Your ring'),
-    lead(charge.endsWith('date') ? `${charge} since ${clockText(c.last)}.` : `${charge}${!c.last ? 'Not synced yet.' : fresh ? `Up to date since ${clockText(c.last)}.` : `Last synced on ${when(dayId(c.last), { weekday: 'long', day: 'numeric', month: 'long' })}.`}`),
+    lead(charge.endsWith('date') ? `${charge} since ${clockText(c.last)}.` : `${charge}${!c.last ? 'Not synced yet.' : fresh ? `Up to date since ${clockText(c.last)}.` : `Last synced on ${when(place.day(c.last), { weekday: 'long', day: 'numeric', month: 'long' })}.`}`),
     b != null && el('div', { class: `battery wide${b < 40 ? ' low' : ''}`, style: `--p:${b}%` }, el('div', { class: 'mat pulse', style: `width:${b}%` }), el('span', {}, 'Battery'), el('b', { class: 'serif' }, `${b}%`)),
     btn(S.ring ? 'Sync now' : 'Connect and sync', doSync, { class: 'btn big wide' }), measure()],
   [DEMO && demoBox(),
@@ -619,12 +664,13 @@ function render(how = '') {
 }
 
 /* ---------- Start ---------- */
-const ANALYSIS = 2; /* Raise this when analyse() changes: stored nights are then worked out again from the raw records. */
+const ANALYSIS = 3; /* Raise this when analyse() changes: stored nights are then worked out again from the raw records. */
 let seenW = 0, seenH = 0, later;
 addEventListener('resize', () => { clearTimeout(later); later = setTimeout(() => { const { W, H } = view(); if (W === seenW && Math.abs(H - seenH) < 130) return; seenW = W; seenH = H; if (!S.live) render(); }, 200); });
 /* Back closes the live pulse, or the page behind a card. */
 addEventListener('popstate', () => { S.live?.abort(); const card = history.state?.card || null, old = S.card; if (S.live || card === old) return; morph(null, () => { S.card = card; }, old); });
 addEventListener('hashchange', () => location.reload());
+document.addEventListener('visibilitychange', async () => { if (document.hidden || !S.pids.length || S.busy) return; const was = HERE; await keepZones(zoneNow()).catch(e => log(`time zone: ${e.message}`)); if (HERE !== was && !S.live && !S.busy) render(); });
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); S.install = e; if (!S.live) render(); });
 if (location.protocol.startsWith('http')) navigator.serviceWorker?.register('sw.js').catch(e => log(`offline copy: ${e.message}`));
 
@@ -635,8 +681,10 @@ if (location.protocol.startsWith('http')) navigator.serviceWorker?.register('sw.
   try {
     if (DEMO) { await startDemo(); render('tab'); return; }
     S.cfg = await DB.get('cfg') || null; S.draft = await DB.get('draft') || null; S.pids = await DB.get('pids') || (S.cfg ? [S.cfg.pid] : []);
+    S.zones = await DB.get('zones') || []; place = makePlace(S.zones);
     if (S.pids.length) {
-      if (await DB.get('analysis') !== ANALYSIS) { say('Working out your nights…'); for (const p of S.pids) await digest(p, 0); await DB.set('pids', S.pids); await DB.set('analysis', ANALYSIS); say(''); }
+      const old = await DB.get('analysis') !== ANALYSIS; await keepZones([...old ? await oldZones() : [], ...zoneNow()]);
+      if (old) { say('Working out your nights…'); for (const p of S.pids) await digest(p, 0); await DB.set('pids', S.pids); await DB.set('analysis', ANALYSIS); say(''); }
       await load();
     } else await DB.set('analysis', ANALYSIS);
   } catch (e) { say(DEMO ? `The demo could not start: ${e.message}` : `Saved data could not be opened: ${e.message}`, true); }

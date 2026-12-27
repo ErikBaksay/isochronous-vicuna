@@ -116,7 +116,8 @@ function validateBatch(events, start) {
 /* Turns stored bytes into readings. Returns null for anything not understood; the bytes stay stored. */
 function decode(tag, b) {
   switch (tag) {
-    case 0x42: return b.length >= 4 ? { unix: u32(b, 0) } : null;
+    /* The last byte is the time zone the phone sent with the clock, in half hours. 0 can also mean that none was kept. */
+    case 0x42: { if (b.length < 4) return null; const z = b.length === 9 && !(b[4] | b[5] | b[6] | b[7]) ? b[8] << 24 >> 24 : 0; return { unix: u32(b, 0), zone: z && z >= -24 && z <= 28 ? z * 30 : null }; }
     case 0x85: return b.length >= 10 ? { unix: u32(b, 0) } : null;
     case 0x46: case 0x69: case 0x75: {
       if (!b.length || b.length % 2) return null;
@@ -310,8 +311,43 @@ function makeClock(anchors) {
   };
 }
 
-function dayId(unix) { const d = new Date(unix * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
-const dayStart = id => +new Date(`${id}T00:00:00`) / 1000;
+/* ---------- Local time ---------- */
+/* Every time is shown on the clock of the place where it happened, not where this device is now.
+   A zone is a name like Europe/Sofia, or minutes east of UTC when only the ring's own record is left. */
+const ZONES = new Map();
+function offset(zone, t) {
+  if (typeof zone === 'number') return zone * 60;
+  let z = ZONES.get(zone);
+  if (!z) ZONES.set(zone, z = { days: new Map(), f: new Intl.DateTimeFormat('en-US', { timeZone: zone, calendar: 'gregory', numberingSystem: 'latn', hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }) });
+  const at = m => { const p = Object.fromEntries(z.f.formatToParts(m * 6e4).map(x => [x.type, +x.value])); return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) / 1000 - m * 60; };
+  const k = Math.floor(t / 86400); if (!z.days.has(k)) { const a = at(k * 1440); z.days.set(k, a === at(k * 1440 + 1440) ? a : null); }
+  return z.days.get(k) ?? at(Math.floor(t / 60));
+}
+const isZone = z => { try { return Number.isFinite(offset(z, 1.7e9)); } catch { return false; } };
+const deviceZone = () => { const z = Intl.DateTimeFormat().resolvedOptions().timeZone; return z && isZone(z) ? z : -new Date().getTimezoneOffset(); };
+let HERE = deviceZone();
+const local = (t, zone = HERE) => new Date((t + offset(zone, t)) * 1000).toISOString();
+const dayId = (t, zone) => local(t, zone).slice(0, 10);
+const dayStart = (id, zone = HERE) => { const t = Date.parse(`${id}T00:00:00Z`) / 1000; return t - offset(zone, t - offset(zone, t)); };
+
+/* The zone log says where this device was: { t, zone }, one entry at the start and one at the end of each stay.
+   Entries with `you` were set by hand for one night. */
+function addZone(log, t, zone, you) {
+  const same = (a, b) => a.zone === b.zone || ((typeof a.zone === 'number' || typeof b.zone === 'number') && offset(a.zone, a.t) === offset(b.zone, a.t));
+  const a = [...log.filter(x => x.t !== t || (x.you && !you)), you ? { t, zone, you: true } : { t, zone }].sort((x, y) => x.t - y.t);
+  for (let i = a.length - 2; i > 0; i--) if (!a[i].you && !a[i - 1].you && same(a[i - 1], a[i]) && same(a[i], a[i + 1]) && (typeof a[i].zone === 'number' || a[i].zone === a[i - 1].zone)) a.splice(i, 1);
+  return a;
+}
+function makePlace(log = []) {
+  const at = t => (log.findLast(x => x.t <= t) || log[0])?.zone ?? HERE;
+  /* When the device came to another zone after the night: opened within three hours of waking, nobody flew in between,
+     so the night was already there. Later than that, the night belongs to the place before. */
+  const night = (start, end) => {
+    const own = log.find(x => x.you && x.t >= start - 3600 && x.t <= end); if (own) return own.zone;
+    const next = log.find(x => x.t > end); return next && next.t - end < 10800 ? next.zone : at(end);
+  };
+  return { at, night, day: t => dayId(t, at(t)) };
+}
 
 /* Sleep stages in 5 minute steps, estimated from pulse, its variability, movement and time of night.
    Each step gets a score per stage, then the likeliest path through the night is chosen (Viterbi).
@@ -355,7 +391,7 @@ function stepsPerMinute(met) {
   return PACE.at(-1)[1];
 }
 
-function analyse(events, clock) {
+function analyse(events, clock, place = makePlace()) {
   const beats = [], hrv = [], breath = [], temp = [], spo2 = [], met = [], moves = [], beds = [], sleepTimes = [];
   for (const e of events) {
     const d = decode(e.tag, e.b); if (!d) continue;
@@ -384,17 +420,17 @@ function analyse(events, clock) {
   const nights = new Map();
   for (const b of beds) {
     const len = b.end - b.start; if (len < 7200 || len > 57600) continue;
-    const id = dayId(b.end), old = nights.get(id);
+    const zone = place.night(b.start, b.end), id = dayId(b.end, zone), old = nights.get(id);
     if (old && old.end - old.start >= len) continue;
     const part = s => s.filter(([t]) => t >= b.start && t <= b.end), within = s => part(s).map(x => x[1]);
     const h = within(hr);
-    nights.set(id, { day: id, start: b.start, end: b.end, source: b.source, low: h.length ? Math.min(...h) : null, avg: mean(h), hrv: mean(within(hrv)), breath: median(within(breath)), temp: median(within(temp)), spo2: median(within(spo2)),
+    nights.set(id, { day: id, zone, start: b.start, end: b.end, source: b.source, low: h.length ? Math.min(...h) : null, avg: mean(h), hrv: mean(within(hrv)), breath: median(within(breath)), temp: median(within(temp)), spo2: median(within(spo2)),
       hr: part(hr).map(([t, v]) => [Math.round(t), Math.round(v * 10) / 10]), stages: estimateStages(b, part(beats), part(hrv), part(moves)) });
   }
 
   /* One level per minute: the ring can report the same minute twice. */
   const days = new Map(), minutes = new Map(met.map(([t, m]) => [Math.floor(t / 60), m]));
-  for (const [k, m] of minutes) { const id = dayId(k * 60); if (!days.has(id)) days.set(id, { steps: 0, active: 0 }); const d = days.get(id); d.steps += stepsPerMinute(m); if (m >= 3) d.active++; }
+  for (const [k, m] of minutes) { const id = place.day(k * 60); if (!days.has(id)) days.set(id, { steps: 0, active: 0 }); const d = days.get(id); d.steps += stepsPerMinute(m); if (m >= 3) d.active++; }
   for (const d of days.values()) d.steps = Math.round(d.steps);
   return { hr, hrv, met, days, nights: [...nights.values()].sort((a, b) => b.end - a.end) };
 }
@@ -402,14 +438,17 @@ function analyse(events, clock) {
 /* ---------- Export file ---------- */
 const CSV_HEAD = 'time_utc,ring_time,type,bytes';
 const toCsv = (rows, clock) => rows.map(r => { const t = clock(r.ds); return `${t ? new Date(t * 1000).toISOString() : ''},${r.ds},0x${r.tag.toString(16)},${r.h}`; });
+const zoneRows = log => log.map(x => `${new Date(x.t * 1000).toISOString()},${x.you ? 'you' : ''},zone,${x.zone}`);
 /* Reads the file back. Rows are split where the ring's own time started over (after a reset), and the
    clock is rebuilt from the times in the file. */
 function fromCsv(text) {
-  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/), parts = []; let bad = 0;
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/), parts = [], zones = []; let bad = 0;
   if (lines[0].trim() !== CSV_HEAD) throw new Error('This is not a file exported by this app.');
   let part = null, off = null, prev = null;
   for (const line of lines.slice(1)) {
     if (!line) continue;
+    const z = /^([^,]*),(you)?,zone,([\w+/-]+)$/.exec(line);
+    if (z) { const t = Date.parse(z[1]) / 1000, zone = /^-?\d+$/.test(z[3]) ? +z[3] : z[3]; if (t && isZone(zone)) zones.push({ t, zone, you: !!z[2] }); else bad++; continue; }
     const m = /^([^,]*),(\d{1,10}),0x([0-9a-f]{2}),((?:[0-9a-f]{2})*)$/.exec(line), unix = m && m[1] ? Date.parse(m[1]) / 1000 : null;
     if (!m || +m[2] > 0xffffffff || Number.isNaN(unix)) { bad++; continue; }
     const row = { ds: +m[2], tag: parseInt(m[3], 16), h: m[4] };
@@ -418,5 +457,5 @@ function fromCsv(text) {
     if (o !== null) { if (off === null || Math.abs(o - off) > .05) { if (prev) part.anchors.push(prev); part.anchors.push({ ds: row.ds, unix }); off = o; } prev = { ds: row.ds, unix }; }
     part.rows.push(row);
   }
-  return { parts, bad };
+  return { parts, bad, zones };
 }

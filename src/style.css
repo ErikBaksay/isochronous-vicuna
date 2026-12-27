@@ -68,6 +68,7 @@ button.card:focus-visible{outline-offset:-6px}
 .item{display:flex;align-items:center;gap:14px;min-height:64px;padding:10px 0;border-top:1px solid var(--ln)}.item:first-child{border-top:0}
 .item dt,.item .t{flex:1;min-width:0;font-weight:700}.item small{display:block;font-size:14px;font-weight:500;color:var(--dim)}
 .val{font-size:18px;font-weight:700;letter-spacing:-.3px;white-space:nowrap}
+dl+.zone{position:relative;margin-top:0}.zone .go{color:var(--acc);font-weight:700}.zone select{position:absolute;inset:0;width:100%;height:100%;opacity:0;font-size:16px;cursor:pointer}.zone:focus-within{outline:3px solid currentColor;outline-offset:-3px;border-radius:14px}
 button.item{width:100%;text-align:left;background:none;border-width:1px 0 0;border-style:solid;border-color:var(--ln)}button.item:first-child{border-top-color:transparent}button.item .go{color:var(--acc);font-weight:700}button.item:disabled{opacity:.45}
 .panel{margin-inline:-8px;padding:18px;border-radius:26px;background:var(--soft)}.panel>h2+*{margin-top:4px}
 .line{position:relative;touch-action:pan-y;cursor:crosshair;height:150px;color:#9c3512}.line svg{overflow:visible}.line text{font-size:16px;font-weight:700;fill:var(--ink)}

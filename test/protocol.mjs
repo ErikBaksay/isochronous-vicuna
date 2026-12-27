@@ -1,5 +1,5 @@
 import fs from 'fs'; import assert from 'assert'; import vm from 'vm';
-const src = ['core','sim'].map(f => fs.readFileSync(new URL(`../src/${f}.js`, import.meta.url),'utf8')).join('') + ';({SCENES,SimRing,Ring,Bundles,parseMany,decode,answerChallenge,REQ,hex,unhex,validateBatch,parseLive,makeClock,analyse,le,F,toCsv,fromCsv,stepsPerMinute,estimateStages})';
+const src = ['core','sim'].map(f => fs.readFileSync(new URL(`../src/${f}.js`, import.meta.url),'utf8')).join('') + ';({SCENES,SimRing,Ring,Bundles,parseMany,decode,answerChallenge,REQ,hex,unhex,validateBatch,parseLive,makeClock,analyse,le,F,toCsv,fromCsv,stepsPerMinute,estimateStages,offset,dayId,dayStart,addZone,makePlace,zoneRows})';
 const M = vm.runInThisContext(src); const {hex,unhex,REQ}=M; let n=0; const eq=(a,b,m)=>{assert.deepStrictEqual(JSON.parse(JSON.stringify(a)),b,m);n++};
 // vectors from open_oura's own tests
 eq(hex(await M.answerChallenge(unhex('4431967d8bacc2659743142b68391d9a'),unhex('0e2d6a0a08c99b4365f458e6e97382'))),'a38a8772d3acb6db5c2b516dd56987c8');
@@ -48,6 +48,23 @@ eq([1,1.5,3,20].map(M.stepsPerMinute),[0,0,100,172]);
   const day=864000, two=[...M.toCsv([{ds:5,tag:0x43,h:'aa'},{ds:9*day,tag:0x43,h:'bb'}],ds=>1.7e9+ds/10),...M.toCsv([{ds:7,tag:0x43,h:'cc'}],ds=>1.71e9+ds/10),'broken,line'];
   const p=M.fromCsv(['time_utc,ring_time,type,bytes',...two].join('\n')); eq([p.bad,p.parts.map(x=>x.rows.length)],[1,[2,1]]);
   assert.throws(()=>M.fromCsv('a,b,c\n1,2,3')); n++;
+}
+// local time: each moment on the clock of the place where it happened
+{
+  const SK='Europe/Bratislava', BG='Europe/Sofia', u=x=>Date.parse(x)/1000, z=(b,h)=>M.decode(0x42,unhex(h)).zone;
+  eq([z(0,'4fd2376a0000000000'),z(0,'4fd2376a0000000002'),z(0,'4fd2376a00000000fa'),z(0,'4fd2376a70686f6e65'),z(0,'4fd2376a')],[null,60,-180,null,null]);
+  eq([M.offset(SK,u('2026-12-26T12:00Z')),M.offset(SK,u('2026-07-01T12:00Z')),M.offset(SK,u('2026-03-29T00:59Z')),M.offset(SK,u('2026-03-29T01:00Z')),M.offset('Asia/Kathmandu',1.7e9),M.offset(-210,0)],[3600,7200,3600,7200,20700,-12600]);
+  eq([M.dayId(u('2026-12-26T22:30Z'),SK),M.dayId(u('2026-12-26T22:30Z'),BG)],['2026-12-26','2026-12-27']);
+  eq(['2026-03-29','2026-10-25'].map(d=>M.dayStart(d,SK)),[u('2026-03-28T23:00Z'),u('2026-10-24T22:00Z')]);
+  const say=(...l)=>l.reduce((a,[t,zone,you])=>M.addZone(a,u(t),zone,you),[]), night=[u('2026-12-26T22:00Z'),u('2026-12-27T06:00Z')], of=(...l)=>M.makePlace(say(...l)).night(...night);
+  eq(of(['2026-12-26T08:00Z',SK],['2026-12-27T14:00Z',BG]),SK); // slept, flew, then opened the app
+  eq(of(['2026-12-26T08:00Z',SK],['2026-12-27T06:40Z',BG]),BG); // flew, slept, opened the app on waking
+  eq(of(['2026-12-26T08:00Z',60],['2026-12-27T06:30Z',60],['2026-12-27T08:30Z',BG]),60); // the ring's own record
+  eq(of(['2026-12-27T14:00Z',BG]),BG); eq(of(['2026-12-27T14:00Z',BG],['2026-12-26T22:00Z',SK,true]),SK); // nothing known, then set by hand
+  const p=M.makePlace(say(['2026-12-27T14:00Z',BG],['2026-12-26T22:00Z',SK,true])); eq([p.at(u('2026-12-20T00:00Z')),p.at(u('2026-12-27T13:59Z')),p.at(u('2026-12-27T14:00Z'))],[SK,SK,BG]);
+  eq(say(...Array.from({length:9},(_,i)=>[`2026-12-0${i+1}T08:00Z`,i<5?SK:BG])).map(x=>[new Date(x.t*1000).getUTCDate(),x.zone]),[[1,SK],[5,SK],[6,BG],[9,BG]]);
+  const log=say(['2026-12-26T08:00Z',60],['2026-12-26T22:00Z',SK,true],['2026-12-27T14:00Z',BG]), f=M.fromCsv(['time_utc,ring_time,type,bytes',...M.zoneRows(log),'2026-12-27T14:00:00.000Z,,zone,Nowhere/Here'].join('\n'));
+  eq([f.bad,f.zones.map(x=>x.you?x:{t:x.t,zone:x.zone})],[1,log]);
 }
 // every demo scenario makes sense at any time of day, and none shows anything from the future
 const Real=Date; for (const h of [.2,3,7,12,23.9]) for (const scene of Object.keys(M.SCENES)) {
