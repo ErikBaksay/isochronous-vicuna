@@ -179,7 +179,10 @@ async function sync(ring) {
   if (await ring.setTime() === undefined) log('set clock: no confirmation');
   S.info.fw ||= await ring.firmware(); S.info.battery = await ring.battery();
   await ring.one(REQ.flush(), 0x29, 'sleep analysis');
-  for (const f of [F.DAY_HR, F.SPO2, F.REST_HR]) S.modes[f] = await ring.mode(f);
+  for (const f of [F.DAY_HR, F.SPO2, F.REST_HR, F.STEPS]) S.modes[f] = await ring.mode(f);
+  /* The walking sensor is switched on once. After that the switch on the Ring page decides. A ring without it just says no. */
+  if (!cfg.steps && S.modes[F.STEPS] === 0) { const r = await ring.setMode(F.STEPS, 1); S.modes[F.STEPS] = await ring.mode(F.STEPS); log(`walking sensor: ${S.modes[F.STEPS] ? 'switched on' : 'the ring said no'}, status ${r}`); }
+  if (S.modes[F.STEPS] != null) cfg.steps = true;
   const before = cfg.cursor; let top = 0; const seen = {}, rung = [], now = () => Math.floor(Date.now() / 1000);
   const { total } = await ring.drain(cfg.cursor, async (events, next, left, sum) => {
     for (const e of events) { seen[e.tag] = (seen[e.tag] || 0) + 1; top = Math.max(top, e.ds); }
@@ -225,19 +228,33 @@ const setZone = (n, zone) => run('Changing the time zone', async () => {
 });
 
 const parse = rows => rows.map(r => ({ ds: r.ds, tag: r.tag, b: unhex(r.h) }));
+/* The sleep model runs beside the page, so nothing freezes while it works. It is unpacked from the page itself.
+   Without it (old browser, a crash, over a minute) the nights keep their estimated stages. */
+function openModel() {
+  let work, wait = null; const done = x => { const w = wait; wait = null; if (w) { clearTimeout(w.t); w.ok(x); } }, stop = why => { if (work) { log(`sleep model: ${why}`); work.terminate(); work = null; } done(null); };
+  try {
+    const unpack = async text => new Uint8Array(await new Response(new Blob([Uint8Array.from(atob(text), c => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+    const url = URL.createObjectURL(new Blob([`${sleepModel}\nconst unpack = ${unpack};\nlet model; onmessage = async e => { try { if (typeof e.data === 'string') model = unpack(e.data).then(sleepModel); else postMessage(await (await model)(e.data)); } catch (x) { postMessage(String(x)); } };`], { type: 'text/javascript' }));
+    work = new Worker(url); work.onmessage = e => typeof e.data === 'string' ? stop(e.data) : done(e.data); work.onerror = e => stop(e.message || 'could not start'); work.postMessage($('#model').textContent.trim());
+  } catch (e) { stop(e.message); log(`sleep model: ${e.message}`); }
+  return { run: list => new Promise(ok => { if (!work) return ok(null); wait = { ok, t: setTimeout(() => stop('took too long'), 60000) }; work.postMessage(list); }), close: () => { work?.terminate(); work = null; } };
+}
 /* Works out nights and days from the stored records, ten days at a time so a long history fits in memory.
    A night or day that began before the first record read is skipped: half of it would replace the full one. */
 async function digest(pid, from) {
-  const clock = makeClock(await DB.all('anchors', pid)), end = await DB.last(pid), step = 8640000, days = await DB.get('days') || {};
+  const clock = makeClock(await DB.all('anchors', pid)), end = await DB.last(pid), step = 8640000, days = await DB.get('days') || {}, model = openModel(), said = [];
   if (!from) for (const id in days) if (days[id].pid === pid) delete days[id];
   for (let a = from; a <= end; a += step) {
     const rows = await DB.range('events', pid, a, a + step + 1300000); if (!rows.length) continue;
     const r = analyse(parse(rows), clock, place), t0 = a ? clock(a) : 0, t1 = clock(a + step), last = a + step > end;
     const mine = t => t >= t0 && (last || t < t1);
-    const fresh = r.nights.filter(n => mine(n.start)), gone = (await DB.all('nights', pid)).filter(n => mine(n.start) && !fresh.some(x => x.day === n.day));
+    const fresh = r.nights.filter(n => mine(n.start)), old = await DB.all('nights', pid), gone = old.filter(n => mine(n.start) && !fresh.some(x => x.day === n.day));
+    if (fresh.length) say('Working out your sleep…');
+    said.push(...await modelNights(fresh, r.raw, clock, model.run, old));
     await DB.tx('nights', 'readwrite', t => { const s = t.objectStore('nights'); for (const n of gone) s.delete([pid, n.day]); for (const n of fresh) s.put({ pid, ...n }); });
     for (const [id, d] of r.days) if (mine(dayStart(id, place.at(Date.parse(`${id}T12:00:00Z`) / 1000))) || !a) days[id] = days[id] && days[id].pid !== pid && days[id].steps > d.steps ? days[id] : { pid, ...d };
   }
+  model.close(); if (said.length) log(`sleep model: ${[...new Set(said)].map(x => `${x}×${said.filter(y => y === x).length}`).join('; ')}`);
   await DB.set('days', days);
 }
 /* The history of every ring setup is shown together, so a reset or an import does not hide old nights. */
@@ -337,7 +354,7 @@ function versus(k, i) {
 const today = () => dayId(Date.now() / 1000);
 const round = n => (n < 1000 ? Math.round(n / 50) * 50 : Math.round(n / 100) * 100).toLocaleString('en-GB');
 const long = n => n.end - n.start;
-const asleep = n => n.stages ? [...n.stages].filter(c => c !== '3').length * 300 : null;
+const asleep = n => n.spent ? n.spent[0] + n.spent[1] + n.spent[2] : n.stages ? [...n.stages].filter(c => c !== '3').length * 300 : null;
 const lowAt = n => n.hr?.length ? n.hr.reduce((a, b) => b[1] < a[1] ? b : a)[0] : null;
 const when = (id, o) => new Date(`${id}T12:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'UTC', ...o });
 const dayName = id => `${id === today() ? 'Today' : id === shift(today(), -1) ? 'Yesterday' : when(id, { weekday: 'long' })}${id > shift(today(), -2) ? ',' : ''} ${when(id, { day: 'numeric', month: 'long' })}${id.slice(0, 4) === today().slice(0, 4) || id > shift(today(), -300) ? '' : ` ${id.slice(0, 4)}`}`;
@@ -384,7 +401,7 @@ function compared(i) {
 /* When most of the deep sleep was over, if that was early in the night. */
 function sleepWords(n) {
   if (!n.stages) return n.low ? `Your pulse settled to ${num(n.low)}${lowAt(n) ? ` at ${clockText(lowAt(n), n.zone)}` : ''}.` : 'The ring sent no pulse for this night.';
-  const N = n.stages.length, at = [...n.stages].flatMap((c, i) => c === '0' ? [i] : []), awake = [...n.stages].filter(c => c === '3').length;
+  const N = n.stages.length, at = [...n.stages].flatMap((c, i) => c === '0' ? [i] : []), awake = (n.spent?.[3] ?? [...n.stages].filter(c => c === '3').length * 300) / 300;
   if (awake / N > .13) return `A restless night, awake for about ${tight(span(awake * 300))}.`;
   if (at.length / N < .06) return 'There was little deep sleep this time.';
   const most = at[Math.ceil(at.length * .7) - 1] + 1; if (most / N > .56) return 'Your deep sleep was spread through the night.';
@@ -420,9 +437,9 @@ function stagesBox(n, w) {
   const g = svg('svg', { class: 'wipe', width: w, height: 82, viewBox: `0 0 ${w} 82`, role: 'img', 'aria-label': 'Sleep stages through the night' }), X = i => i / N * w;
   runs.forEach((r, k) => { const p = runs[k - 1]; if (p) g.append(svg('path', { d: `M${X(r.i).toFixed(1)} ${Math.min(Y[p.s], Y[r.s]) + 8}V${Math.max(Y[p.s], Y[r.s]) + 8}`, stroke: '#d9b79c', 'stroke-width': 1.5 })); });
   for (const r of runs) g.append(svg('rect', { x: X(r.i).toFixed(1), y: Y[r.s], width: Math.max(3, X(r.n)).toFixed(1), height: 16, rx: Math.min(5, Math.max(3, X(r.n)) / 2).toFixed(1), fill: LAYERS[r.s][2] }));
-  const len = LAYERS.map(([, s]) => runs.filter(r => r.s === s).reduce((a, r) => a + r.n, 0)), most = Math.max(...len);
+  const len = LAYERS.map(([, s]) => n.spent ? n.spent[s] : runs.filter(r => r.s === s).reduce((a, r) => a + r.n * 300, 0)), most = Math.max(...len);
   return [el('section', {}, el('p', { class: 'small', style: 'margin-bottom:12px' }, 'Sleep stages, estimate'), g, hours(n.start, n.end, w)),
-    el('dl', {}, LAYERS.map(([name, s, c]) => el('div', { class: 'stage' }, el('dt', {}, name), el('dd', { class: 'track' }, len[s] > 0 && el('i', { style: `width:${(len[s] / most * 100).toFixed(1)}%;background:${c}` })), el('dd', { class: 'val' }, span(len[s] * 300)))))];
+    el('dl', {}, LAYERS.map(([name, s, c]) => el('div', { class: 'stage' }, el('dt', {}, name), el('dd', { class: 'track' }, len[s] > 0 && el('i', { style: `width:${(len[s] / most * 100).toFixed(1)}%;background:${c}` })), el('dd', { class: 'val' }, span(len[s])))))];
 }
 /* Bars cut out of one picture of the material, so it runs on from bar to bar. items: { v, text, label, name, on, open } */
 function bars(topic, items, w, h, cls = '') {
@@ -552,7 +569,7 @@ function sleepScreen() {
   return cover('Sleep', 'sleep', { top, big: span(long(n)), under: [`In bed, ${clockText(n.start, n.zone)} to ${clockText(n.end, n.zone)}${away(n) ? `, ${zoneName(n.zone, n.end)} time` : ''}`, s && `Asleep about ${span(s)}`] },
     el('h2', { class: 'claim' }, sleepWords(n)), stagesBox(n, w), nightLine(n, w),
     list(row(KEYS.avg[0], show('avg', n.avg), [versus('avg', i), v.length && `${num(Math.min(...v))} to ${num(Math.max(...v))}`].filter(Boolean).join(', ')), ['hrv', 'breath', 'temp', 'spo2'].map(k => row(KEYS[k][0], show(k, n[k]), versus(k, i)))), !DEMO && zoneRow(n),
-    el('p', { class: 'small' }, `${n.source === 'estimate' ? 'The ring sent no bedtime, so it is estimated from sleep readings. ' : ''}${n.stages ? 'Stages are worked out from pulse, its variability and movement. The ring does not measure them, so read them as a rough guide. ' : ''}Oxygen is an estimate. This is not a medical device.`));
+    el('p', { class: 'small' }, `${n.source === 'estimate' ? 'The ring sent no bedtime, so it is estimated from sleep readings. ' : ''}${n.spent ? 'Stages are worked out from every heartbeat, your movement and skin temperature. They are an estimate, not a sleep lab. ' : n.stages ? 'The ring sent too little of this night for the full sleep model, so these stages are a rough guess from pulse, its variability and movement. ' : ''}Oxygen is an estimate. This is not a medical device.`));
 }
 
 /* Named after its city. The ring keeps only the offset, so the name comes from a place you were in with the same one. */
@@ -625,7 +642,7 @@ function setupScreen() {
 }
 function ringScreen() {
   if (!S.cfg) return setupScreen();
-  const c = S.cfg, b = c.battery, names = { [F.DAY_HR]: ['Heart rate', 'during the day'], [F.SPO2]: ['Blood oxygen', 'at night'], [F.REST_HR]: ['Resting heart rate', 'at night'] }, last = S.hr.at(-1);
+  const c = S.cfg, b = c.battery, names = { [F.DAY_HR]: ['Heart rate', 'during the day'], [F.SPO2]: ['Blood oxygen', 'at night'], [F.REST_HR]: ['Resting heart rate', 'at night'], ...(S.modes[F.STEPS] != null && { [F.STEPS]: ['Walking', 'how you walk, for a better step count'] }) }, last = S.hr.at(-1);
   const flip = (f, [name, note]) => el('label', { class: 'item sw' }, el('span', { class: 't' }, name, el('small', {}, note)), el('input', { type: 'checkbox', role: 'switch', checked: !!S.modes[f], disabled: S.modes[f] == null || !!S.busy, onchange: e => { const on = e.target.checked; run('Changing the sensor', async () => { const r = await S.ring.setMode(+f, on ? 1 : 0); S.modes[f] = await S.ring.mode(+f); if (r) throw new Error(`The ring refused the change (status ${r}).`); return `${name}: ${on ? 'on' : 'off'}.`; }); } }));
   const fresh = c.last && place.day(c.last) === today(), charge = b == null ? '' : b < 25 ? 'Charge it soon. ' : b >= 60 && fresh ? 'Charged, and up to date' : '';
   return plain('Ring', [el('p', { class: 'name' }, 'Your ring'),
@@ -664,7 +681,7 @@ function render(how = '') {
 }
 
 /* ---------- Start ---------- */
-const ANALYSIS = 3; /* Raise this when analyse() changes: stored nights are then worked out again from the raw records. */
+const ANALYSIS = 4; /* Raise this when analyse() changes: stored nights are then worked out again from the raw records. */
 let seenW = 0, seenH = 0, later;
 addEventListener('resize', () => { clearTimeout(later); later = setTimeout(() => { const { W, H } = view(); if (W === seenW && Math.abs(H - seenH) < 130) return; seenW = W; seenH = H; if (!S.live) render(); }, 200); });
 /* Back closes the live pulse, or the page behind a card. */
@@ -683,9 +700,11 @@ if (location.protocol.startsWith('http')) navigator.serviceWorker?.register('sw.
     S.cfg = await DB.get('cfg') || null; S.draft = await DB.get('draft') || null; S.pids = await DB.get('pids') || (S.cfg ? [S.cfg.pid] : []);
     S.zones = await DB.get('zones') || []; place = makePlace(S.zones);
     if (S.pids.length) {
-      const old = await DB.get('analysis') !== ANALYSIS; await keepZones([...old ? await oldZones() : [], ...zoneNow()]);
-      if (old) { say('Working out your nights…'); for (const p of S.pids) await digest(p, 0); await DB.set('pids', S.pids); await DB.set('analysis', ANALYSIS); say(''); }
-      await load();
+      const was = await DB.get('analysis'), old = was !== ANALYSIS, redo = async () => { for (const p of S.pids) await digest(p, 0); await DB.set('pids', S.pids); await DB.set('analysis', ANALYSIS); await load(); };
+      await keepZones([...old ? await oldZones() : [], ...zoneNow()]);
+      /* Since version 3 the stored nights can be shown as they are, while the new stages are worked out behind them. */
+      if (old && was >= 3) { await load(); render('tab'); await run('Working out your sleep', redo); return; }
+      if (old) { say('Working out your nights…'); await redo(); say(''); } else await load();
     } else await DB.set('analysis', ANALYSIS);
   } catch (e) { say(DEMO ? `The demo could not start: ${e.message}` : `Saved data could not be opened: ${e.message}`, true); }
   render('tab');

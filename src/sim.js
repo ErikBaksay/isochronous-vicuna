@@ -31,18 +31,20 @@ class SimRing {
   fake(a, b) {
     const out = [], now = Date.now() / 1000, add = (u, tag, b) => { if (u <= now) out.push({ ds: this.ds(u), tag, b: Uint8Array.from(b) }); };
     for (let d = a; d <= b; d++) {
-      const p = this.night(d), { m, bed, up, rnd } = p, next = this.night(d + 1).bed;
+      const p = this.night(d), { m, bed, up, rnd } = p, after = this.night(d + 1), next = after.bed;
       const walking = h => (h > 8 && h < 8 + .5 * p.move) || (h > 17.3 && h < 17.3 + (.1 + .8 * p.late) * p.move), running = h => h > 18.6 && h < 18.6 + p.run;
+      const full = after.up + 900 > now; /* The newest night comes with every heartbeat, movement and skin temperature. For all of them the demo would open too slowly. */
+      const beats = v => [...v.map(i => i >> 3), ...v.map((i, k) => (v.amp?.[k] ?? 20) << 1 | (i & 1)), ((v[0] & 6) << 5) | ((v[1] & 6) << 3) | ((v[2] & 6) << 1) | ((v[3] & 6) >> 1), ((v[4] & 6) << 5) | ((v[5] & 6) << 3) | 2];
       const ibis = (bpm, n) => Array.from({ length: n }, () => Math.round(60000 / (bpm + rnd() * 3)));
       if (!p.off && up + 900 <= now) {
         for (let t = bed; t < up; t += 300) {
           const x = (t - bed) / (up - bed), cyc = ((t - bed) / 5400) % 1, deep = x < .55 && cyc > .25 && cyc < .7, rem = x > .15 && cyc > .78 - x * .2, stir = x < .03 || rnd() < p.wake;
           const bpm = p.low + 9 - 7 * Math.sin(Math.PI * Math.min(1, x * 1.15)) - (deep ? 3 : 0) + (rem ? rnd() * 6 : rnd() * 2) + (stir ? 9 : 0), v = ibis(bpm, 6);
-          add(t, 0x60, [...v.map(i => i >> 3), ...v.map(i => 40 | (i & 1)), ((v[0] & 6) << 5) | ((v[1] & 6) << 3) | ((v[2] & 6) << 1) | ((v[3] & 6) >> 1), ((v[4] & 6) << 5) | ((v[5] & 6) << 3) | 2]);
+          if (full) this.whole(p, t, { bpm, deep, rem, stir }, add, beats); else add(t, 0x60, beats(v));
           add(t + 1, 0x5d, [Math.round(bpm), Math.max(8, Math.round(p.hrv + 8 * x + (deep ? 12 : 0) - (rem ? 8 : 0) + (rnd() - .5) * 9))]);
           add(t + 2, 0x6a, [Math.round(bpm * 2), 0, 0, 0, Math.round((p.breath + rnd() - .3) * 8), 4, stir ? 30 : Math.floor(rnd() * (deep ? 2 : 4)), 1, 0, 0]);
           if (p.bare) continue;
-          add(t + 3, 0x75, le(Math.round((p.temp + rnd() * .4) * 100), 2));
+          if (!full) add(t + 3, 0x75, le(Math.round((p.temp + rnd() * .4) * 100), 2));
           const r = Math.round((.66 + p.ox + rnd() * .05) * 16384); add(t + 4, 0x8b, [0, r >> 8, r & 255, 200]);
         }
         add(up + 600, 0x76, [...le(this.ds(bed), 4), ...le(this.ds(up), 4)]);
@@ -52,6 +54,23 @@ class SimRing {
       for (let t = up; t + 780 < next; t += 780) add(t, 0x50, [1, ...Array.from({ length: 13 }, (_, i) => { const h = (t - m) / 3600 + i / 60; return running(h) ? 82 + Math.floor(rnd() * 16) : walking(h) ? 30 + Math.floor(rnd() * 14) : rnd() < .035 * p.move ? 18 + Math.floor(rnd() * 14) : 10 + Math.floor(rnd() * 5); })]);
     }
     return out.sort((x, y) => x.ds - y.ds);
+  }
+  /* Five minutes of a night in full. The pulse follows the breath: slowly and evenly in deep sleep, unevenly in REM. */
+  whole(p, t, { bpm, deep, rem, stir }, add, beats) {
+    const { rnd } = p, st = p.beat ??= { at: t, drift: 0, breath: 0, buf: [], turn: 40 }, norm = () => rnd() + rnd() + rnd() - 1.5;
+    const swing = p.hrv * (deep ? .8 : rem ? .35 : .55), wander = stir ? 60 : rem ? 34 : deep ? 7 : 16;
+    while (st.at < t + 300) {
+      st.drift = st.drift * .94 + norm() * wander * .34; st.breath += Math.PI * 2 * (p.breath + (rem ? norm() * 5 : norm() * (deep ? .3 : 1.2))) / bpm;
+      const v = Math.max(420, Math.min(1900, Math.round(60000 / bpm + swing * Math.sin(st.breath) + st.drift + norm() * 6)));
+      st.at += v / 1000; st.buf.push(v);
+      if (st.buf.length === 6) { const g = st.buf; g.amp = g.map((_, k) => Math.max(4, Math.min(120, Math.round((deep ? 62 : rem ? 46 : 54) + 7 * Math.sin(st.breath - k) + norm() * (stir ? 40 : 4))))); add(st.at, 0x60, beats(g)); st.buf = []; }
+    }
+    const awake = Math.floor(rnd() * 8), fp = x => { const i = Math.floor(x); return [Math.round((x - i) * 255), i]; }, q = x => { const i = Math.min(15, Math.floor(x)), f = Math.round((x - i) * 4095); return [f & 255, f >> 8 | i << 4]; };
+    for (let k = 0; k < 10; k++) {
+      const big = (stir && k >= awake) || rnd() < (deep ? .003 : rem ? .04 : .02), a = big ? .5 + rnd() * 9 : rnd() * .12, g = big ? .02 + rnd() * .2 : .002 + rnd() * .003;
+      add(t + k * 30 + 12, 0x72, [fp(a), fp(a * (3 + rnd() * 3)), fp(a * .7), q(g), q(g * (big ? 8 : 2)), q(g * .8)].flat());
+      if (!p.bare && k % 5 === 4) add(t + k * 30 + 14, 0x75, Array.from({ length: 5 }, () => le(Math.round((p.temp + .25 + norm() * .05) * 100), 2)).flatMap(x => [...x]));
+    }
   }
   close() { this.stopped = true; clearInterval(this.beat); }
   async write(b) { this.sent.push(hex(b)); if (this.delay) await sleep(this.delay); setTimeout(() => this.handle(b), 1); }

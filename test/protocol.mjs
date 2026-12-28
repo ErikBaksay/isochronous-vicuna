@@ -1,5 +1,5 @@
 import fs from 'fs'; import assert from 'assert'; import vm from 'vm';
-const src = ['core','sim'].map(f => fs.readFileSync(new URL(`../src/${f}.js`, import.meta.url),'utf8')).join('') + ';({SCENES,SimRing,Ring,Bundles,parseMany,decode,answerChallenge,REQ,hex,unhex,validateBatch,parseLive,makeClock,analyse,le,F,toCsv,fromCsv,stepsPerMinute,estimateStages,offset,dayId,dayStart,addZone,makePlace,zoneRows})';
+const src = ['core','sim'].map(f => fs.readFileSync(new URL(`../src/${f}.js`, import.meta.url),'utf8')).join('') + ';({SCENES,SimRing,Ring,Bundles,parseMany,decode,answerChallenge,REQ,hex,unhex,validateBatch,parseLive,makeClock,analyse,le,F,toCsv,fromCsv,stepsPerMinute,estimateStages,sleepModel,sleepInput,modelStages,modelNights,offset,dayId,dayStart,addZone,makePlace,zoneRows})';
 const M = vm.runInThisContext(src); const {hex,unhex,REQ}=M; let n=0; const eq=(a,b,m)=>{assert.deepStrictEqual(JSON.parse(JSON.stringify(a)),b,m);n++};
 // vectors from open_oura's own tests
 eq(hex(await M.answerChallenge(unhex('4431967d8bacc2659743142b68391d9a'),unhex('0e2d6a0a08c99b4365f458e6e97382'))),'a38a8772d3acb6db5c2b516dd56987c8');
@@ -13,6 +13,7 @@ const S=new M.Bundles(); eq(S.push(unhex('0600aa')).length,0); eq(S.push(unhex('
 eq(M.decode(0x80,unhex('9d09940b9d0d9a099a09a62e946e')).ibi[0],1257);
 eq(M.decode(0x46,unhex('1c0dec0b8d0aa90e1f0dae0c9c0c')).temps[3],37.53); eq(M.decode(0x46,unhex('ff7f')),null);
 eq(M.decode(0x76,unhex('74376100e6366500')),{start:6371188,end:6633190}); eq(M.decode(0x42,unhex('4fd2376a0000000000')).unix,1782043215);
+eq(M.decode(0x72,unhex('b1004601f0001e003e000200')).acm.slice(0,2),[.6941,1.2745]);
 eq(M.decode(0x6a,[104,253,16,8,112,100,3,1,0,128]),{hr:52,breath:14,moves:3,state:1}); eq(M.decode(0x50,[3,10,128,144]).met,[1,12.8,16]);
 eq(M.parseLive(M.parseMany(unhex('2f0f280201020000dd1200000000420c7f'))[0]),{ibi:733,bpm:81}); eq(M.parseLive(M.parseMany(unhex('2f0f280201020000b62300000000420c7f'))[0]),null);
 let v=M.validateBatch([{ds:6906620},{ds:2390248269},{ds:3970646416}],6906561); eq([v.events.length,v.max,v.rejected],[1,6906620,2]);
@@ -48,6 +49,22 @@ eq([1,1.5,3,20].map(M.stepsPerMinute),[0,0,100,172]);
   const day=864000, two=[...M.toCsv([{ds:5,tag:0x43,h:'aa'},{ds:9*day,tag:0x43,h:'bb'}],ds=>1.7e9+ds/10),...M.toCsv([{ds:7,tag:0x43,h:'cc'}],ds=>1.71e9+ds/10),'broken,line'];
   const p=M.fromCsv(['time_utc,ring_time,type,bytes',...two].join('\n')); eq([p.bad,p.parts.map(x=>x.rows.length)],[1,[2,1]]);
   assert.throws(()=>M.fromCsv('a,b,c\n1,2,3')); n++;
+}
+// the sleep model: the page gets exactly what the original program gives for the same made-up night (third_party/sleep/examples/stage.rs)
+{
+  const wasm=fs.readFileSync(new URL('../src/sleep.wasm',import.meta.url)), model=await M.sleepModel(wasm); let s=7; const rnd=()=>(s=s*16807%2147483647)/2147483647;
+  const t0=1.76e12, end=t0+4*36e5, beats=[], moves=[], temps=[], part=t=>'WLDDLRLDLRRL'[Math.floor((t-t0)/12e5)]; let drift=0, turn=0;
+  for(let t=t0;t<end;){const k=part(t); turn+=1.4+(k==='R'?rnd()-.5:0); drift=drift*.94+(rnd()-.5)*({D:6,L:14,R:34,W:60})[k]; const v=Math.round(({D:1160,L:1080,R:1000,W:860})[k]+({D:42,L:28,R:16,W:12})[k]*Math.sin(turn)+drift); beats.push(t,v,50+Math.floor(rnd()*9)); t+=v;}
+  for(let t=t0;t<end;t+=30000){const big=rnd()<({D:0,L:.03,R:.05,W:.8})[part(t)], m=x=>Math.floor(x*1e4)/1e4; moves.push(t,...(big?[.09,.6,.1,2,18,4]:[.002,.005,.003,.03,.2,.05]).map(x=>m(x*(.5+rnd())))); temps.push(t,m(34+rnd()*.3));}
+  const list=Float64Array.from([t0,end,-1,-1,-1,beats.length/3,moves.length/7,temps.length/2,...beats,...moves,...temps]); if(process.env.NIGHT) fs.writeFileSync(process.env.NIGHT,new Uint8Array(list.buffer));
+  const out=await model(list); eq(`${out.first*1000} ${out.steps.join('')}`,'1759999980000 444444444444444444444444444444444444444444222222222222222222222221111111111111111112222222222222222222221111111111111111111111111111111111111111111111111111111124222222222222222222222222222221222221222222223333333333333333333333333333333333222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222223333333333333333333333333333333333333333333333333333333333333333333333333333333332222222222222222222222222222222222222');
+  eq(await model(Float64Array.of(1,2,3)),null); eq((await model(list)).steps.length,out.steps.length); // bad input does no harm
+  const sim=new M.SimRing({nights:3}), clock=ds=>sim.t0+ds/10, a=M.analyse(sim.events,clock), n0=a.nights[0], guess=n0.stages; eq(await M.modelNights(a.nights,a.raw,clock,model),['done',...a.nights.slice(1).map(()=>'too little movement')]);
+  assert(n0.stages!==guess&&/^[0-3]+$/.test(n0.stages)&&n0.stages.length===guess.length&&!a.nights[1].spent); assert(Math.abs(n0.spent.reduce((x,y)=>x+y)-(n0.end-n0.start))<=1); n+=2;
+  assert([...guess].filter((c,i)=>c===n0.stages[i]).length/guess.length>.6,'the made-up night has the stages it was made with'); n++;
+  const again=M.analyse(sim.events,clock); eq((await M.modelNights(again.nights,again.raw,clock,()=>assert.fail('worked out twice'),a.nights))[0],'kept'); eq(again.nights[0].spent,n0.spent);
+  const bad=M.analyse(sim.events,clock); eq((await M.modelNights(bad.nights,bad.raw,clock,async()=>null))[0],'failed'); eq(bad.nights[0].stages,guess); // no model: the estimate stays
+  eq(M.modelStages({start:0,end:7200},{first:300,steps:[...Array(10).fill(1),...Array(4).fill(4),...Array(6).fill(3),...Array(210).fill(2)]}),{stages:'303'+'1'.repeat(21),spent:[300,6300,180,420]});
 }
 // local time: each moment on the clock of the place where it happened
 {

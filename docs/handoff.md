@@ -28,6 +28,7 @@ Possible later step: Angular + Capacitor APK, if background sync is needed. `src
 | `src/sim.js` | Simulated ring that speaks the same bytes, and the demo scenarios (`SCENES`). Used by demo and tests. |
 | `src/sleep.webp`, `pulse.webp`, `steps.webp`, `calm.webp` | The four materials, 1560×2000, embedded in the page. Covers, cards and chart bars are all cut from them. Keep them at least this large: at half the size they looked blocky on phones and tablets. |
 | `src/motion.js` | All movement. `Flow` makes the materials move like liquid metal on the graphics chip (WebGL2); the rest are springs, rolling digits and arriving words. |
+| `src/sleep.wasm` | The sleep model, open_oura's own program built from `third_party/sleep` (how to rebuild: its README). Packed into the page, which runs it in a worker, offline. |
 | `src/app.js` | IndexedDB, Bluetooth link, screens, import and export. |
 | `src/style.css`, `src/young-serif.woff2`, `src/gantari.woff2` | Canyon look and its typefaces (Latin subsets without diacritics). |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Installing and offline use. Not part of `index.html`. |
@@ -67,19 +68,20 @@ Possible later step: Angular + Capacitor APK, if background sync is needed. `src
 
 ## Estimates
 
-- **Sleep stages**: the ring does not send them. `estimateStages()` scores 5 minute steps from pulse, variability and movement, compared with the same night. It is a rule of thumb, not checked against a sleep lab. Shown as "estimate".
-- **Steps**: `stepsPerMinute()` turns the activity level (`0x50`) into a walking pace. Cycling or housework counts wrongly. Shown as "about".
+- **Sleep stages**: the ring does not send them. A night with nearly every heartbeat (`0x60`), movement (`0x72`) and skin temperature (`0x75`) goes through the sleep model. Its author trained it on simulated nights and compared it with Oura's app on 14 nights of one person (92.6% of 30 second steps the same). It is not checked against a sleep lab, so it is shown as "estimate" too. The connection log says how it went, for example `sleep model: done×1; too little movement×3`. All other nights, and browsers that cannot run the model, use the rule of thumb: `estimateStages()` scores 5 minute steps from pulse, variability and movement, compared with the same night.
+- **Steps**: `stepsPerMinute()` turns the activity level (`0x50`) into a walking pace. Cycling or housework counts wrongly. Shown as "about". The first sync also switches on the ring's walking sensor (`0x0b`). It does **not** send a step count, only walking patterns (`0x7e` and `0x7f`), stored raw. What their columns mean is not public, so turning them into steps needs a walk with counted steps.
 - **Oxygen**: open_oura's Gen 4 formula.
 
 ## Not known until a real night is synced
 
 1. Does the ring report bedtimes (`0x76`)? If not, the night is estimated from sleep samples (`0x6a`).
-2. Which night records does firmware 2.9.9 send? The connection log lists the counts.
-3. Are oxygen, breathing, skin temperature, stages and steps plausible?
-4. Does the movement run smoothly on the Tab S5e? `Flow` draws 30 pictures a second (every one after a touch), lowers its quality when the device is slow, and then turns itself off and says so in the log ("movement: off"). It rests after 45 seconds without a touch and when hidden. Reduced motion turns all movement off.
+2. Which night records does firmware 2.9.9 send? The connection log lists the counts. Without `0x72` the sleep model cannot run.
+3. Does a Ring 4 accept the walking sensor and send `0x7e` and `0x7f`? open_oura saw it on a Ring 5 only.
+4. Are oxygen, breathing, skin temperature, stages and steps plausible?
+5. Does the movement run smoothly on the Tab S5e? `Flow` draws 30 pictures a second (every one after a touch), lowers its quality when the device is slow, and then turns itself off and says so in the log ("movement: off"). It rests after 45 seconds without a touch and when hidden. Reduced motion turns all movement off.
 
 ## Next
 
 1. First real night. Adjust from the connection log.
-2. Compare stages and steps with something known, then tune.
+2. Walk 200 counted steps, sync, and work out the step count from the walking patterns.
 3. A dark version for the evening, if wanted.

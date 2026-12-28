@@ -1,7 +1,7 @@
 """Runs the built index.html in Chrome with a fake Bluetooth ring. Needs: pip install playwright, and Chrome.
-Runs everything. `ui.py demo`, `scenes`, `ring`, `travel` or `moves` runs one part, so they can run side by side."""
+Runs everything. `ui.py demo`, `scenes`, `ring`, `travel`, `moves`, `model` or `walk` runs one part, so they can run side by side."""
 import http.server,os,re,sys,threading,time
-PART=sys.argv[1:] or ['demo','scenes','ring','travel','moves']
+PART=sys.argv[1:] or ['demo','scenes','ring','travel','moves','model','walk']
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)),'..'))
 from playwright.sync_api import sync_playwright
 os.makedirs('shots',exist_ok=True)
@@ -89,7 +89,7 @@ with sync_playwright() as p:
         sent=g.evaluate('__sim.sent'); print(len(sent),'requests; first ops',sorted({s[:2] for s in sent})); assert not any(s[:2] in('1a','2b','03') for s in sent)
         tab(g,'Ring'); lg=g.evaluate("document.querySelector('#log').textContent"); assert key not in lg and 'DEMO0000' not in lg; print(lg)
         tab(g,'Sleep'); g.wait_for_selector('text=In bed,'); night=g.inner_text('.page')
-        tab(g,'Ring'); assert g.locator('[role=switch]:checked').count()==3
+        tab(g,'Ring'); assert g.locator('[role=switch]:checked').count()==4
         with g.expect_download() as d: g.click('text=Export data')
         csv=d.value.path(); print(open(csv).read()[:160]); g.wait_for_selector('text=records exported')
         g.evaluate('__dev.gatt.disconnect()'); g.wait_for_selector('text=Connect and sync'); g.click('text=Connect and sync'); g.wait_for_selector('text=Synced.',timeout=30000); print(g.inner_text('#msg'))
@@ -152,6 +152,37 @@ with sync_playwright() as p:
         f=page(390,844,zone='Asia/Tokyo'); f.wait_for_selector('text=No ring'); tab(f,'Ring')
         with f.expect_file_chooser() as c: f.click('button:has-text("Import data")')
         c.value.set_files(d.value.path()); f.wait_for_selector('text=records imported',timeout=30000); tab(f,'Sleep'); f.wait_for_selector('text=In bed,'); got=page_text(f); assert got.split('\n')[1:]==there[0].split('\n')[1:],(got,there[0])  # it can be the next day there
+    logs=lambda g: g.evaluate("lines.join('\\n')")
+    if 'model' in PART:
+        # the sleep model runs beside the page for a night with every heartbeat, the others keep the estimate, and both say so
+        FULL='Stages are worked out from every heartbeat'; ROUGH='so these stages are a rough guess'
+        def demo(js=''):
+            g=page(390,844,url='about:blank'); g.add_init_script(js); g.goto(U+'#demo'); g.wait_for_selector('text=Synced.',timeout=60000); tab(g,'Sleep'); g.wait_for_selector('text=Sleep stages, estimate'); return g
+        g=demo(); assert FULL in g.inner_text('.page') and ROUGH not in g.inner_text('.page'); assert 'sleep model: done×1' in logs(g) or 'done×1' in logs(g),logs(g); drawn(g,'model-sleep')
+        g.click('[aria-label="Previous night"]'); g.wait_for_selector('text='+ROUGH); assert FULL not in g.inner_text('.page'); drawn(g,'model-rough')
+        # the next sync does not work the same night out again
+        tab(g,'Ring'); g.click('text=Sync now'); until(g,"/kept×1/.test(lines.join())",30)
+        # an old browser, or a model that crashes, leaves the estimate and says why
+        for js,why in (('delete window.Worker','Worker is not defined'),('delete window.DecompressionStream;window.Worker=class{postMessage(){setTimeout(()=>this.onerror({message:"broke"}))}terminate(){}}','broke')):
+            g=demo(js); assert ROUGH in g.inner_text('.page') and 'failed×1' in logs(g) and why in logs(g),logs(g)
+        # after an update the stored nights show at once, and the new stages follow
+        g=page(390,844,mock=True); g.click('text=Set up ring'); g.click('text=Connect ring'); g.wait_for_selector('text=Connected. Save',timeout=30000)
+        with g.expect_download(): g.click('text=Save key file')
+        g.click('text=Install key and sync'); g.wait_for_selector('text=Synced.',timeout=60000); tab(g,'Sleep'); g.wait_for_selector('text='+FULL); new=g.inner_text('.page')
+        g.evaluate("DB.tx(['meta','nights'],'readwrite',t=>{const s=t.objectStore('nights');s.getAll().onsuccess=e=>{for(const n of e.target.result){delete n.spent;delete n.made;s.put(n)}};t.objectStore('meta').put(3,'analysis')})")
+        g.add_init_script("window.Worker=class extends Worker{postMessage(x){setTimeout(()=>super.postMessage(x),1500)}}"); g.reload(); tab(g,'Sleep'); g.wait_for_selector('text='+ROUGH); assert g.evaluate('!!S.busy')
+        g.wait_for_selector('text='+FULL,timeout=30000); assert g.inner_text('.page')==new and g.evaluate("DB.get('analysis')")==4 and not g.evaluate('S.busy')
+    if 'walk' in PART:
+        # the walking sensor: a ring may refuse it or not know it, and switching it off by hand lasts
+        for no in ('unknown','refused',''):
+            g=page(390,844,mock=True); g.click('text=Set up ring')
+            g.evaluate("no=>{const s=__sim,was=s.write;s.write=function(w){const walk=w[0]===0x2f&&w[3]===11;if(walk&&no==='unknown')return;if(walk&&no&&w[2]===0x22)return this.say(0x2f,3,0x23,11,2);return was.call(this,w)}}",no)
+            g.click('text=Connect ring'); g.wait_for_selector('text=Connected. Save',timeout=30000)
+            with g.expect_download(): g.click('text=Save key file')
+            g.click('text=Install key and sync'); g.wait_for_selector('text=Synced.',timeout=60000); tab(g,'Ring')
+            want={'unknown':(3,3),'refused':(4,3),'':(4,4)}[no]; assert (g.locator('[role=switch]').count(),g.locator('[role=switch]:checked').count())==want,(no,logs(g))
+            assert ('the ring said no' in logs(g))==(want==(4,3)) and ('walking sensor: switched on' in logs(g))==(want==(4,4)),logs(g)
+        g.locator('label:has-text("Walking") input').click(); until(g,'__sim.modes[11]===0&&!S.busy'); g.click('text=Sync now'); until(g,"lines.filter(l=>/sleep model/.test(l)).length===2&&!S.busy",30); assert g.evaluate('__sim.modes[11]')==0 and g.locator('[role=switch]:checked').count()==3
     if 'moves' in PART:
         # movement: the graphics chip is played by the processor here
         b.close(); b=p.chromium.launch(args=['--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist'])

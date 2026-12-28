@@ -1,7 +1,8 @@
 """Joins src/ into the single file index.html. Run: python3 build.py"""
-import base64,os
+import base64,gzip,os
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
 r=lambda f:open(f).read()
+model=base64.b64encode(gzip.compress(open('src/sleep.wasm','rb').read(),9,mtime=0)).decode()
 b64=lambda f:base64.b64encode(open(f,'rb').read()).decode()
 css=r('src/style.css')
 for n in ('young-serif','gantari'): css=css.replace('FONT:'+n,b64(f'src/{n}.woff2'))
@@ -12,7 +13,7 @@ html=f'''<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <!-- Blocks every network request from this page: data can only leave as a file you save or text you copy. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:; manifest-src 'self'; worker-src 'self' blob:; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <meta name="mobile-web-app-capable" content="yes">
@@ -28,6 +29,8 @@ html=f'''<!DOCTYPE html>
 <main id="app"></main>
 <nav aria-label="Main" hidden></nav>
 <div id="msg" role="status" aria-live="polite"></div>
+<!-- The sleep model, packed: third_party/sleep. -->
+<script type="text/plain" id="model">{model}</script>
 <script>
 'use strict';
 {r('src/core.js')}

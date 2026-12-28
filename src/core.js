@@ -2,7 +2,7 @@
 const SVC = '98ed0001-a541-11e4-b6a0-0002a5d5c51b';
 const CHR_WRITE = '98ed0002-a541-11e4-b6a0-0002a5d5c51b';
 const COMPANY = 0x02b2;
-const F = { DAY_HR: 2, SPO2: 4, REST_HR: 8 };
+const F = { DAY_HR: 2, SPO2: 4, REST_HR: 8, STEPS: 0x0b };
 
 const hex = b => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
 const unhex = s => Uint8Array.from((s.match(/../g) || []).map(h => parseInt(h, 16)));
@@ -140,7 +140,14 @@ function decode(tag, b) {
     case 0x60: {
       if (b.length !== 14) return null;
       const lo = [(b[12] >> 5) & 6, (b[12] >> 3) & 6, (b[12] >> 1) & 6, (b[12] & 3) << 1, (b[13] >> 5) & 6, (b[13] >> 3) & 6];
-      return { ibi: lo.map((l, k) => (b[6 + k] & 1) | (b[k] << 3) | l).filter(v => v >= 300 && v <= 2000) };
+      const raw = lo.map((l, k) => (b[6 + k] & 1) | (b[k] << 3) | l), up = (b[13] & 15) === 7 ? 0 : (b[13] & 15) + 1;
+      return { ibi: raw.filter(v => v >= 300 && v <= 2000), raw, amp: raw.map((_, k) => (b[6 + k] >> 1) << up) };
+    }
+    /* Movement in 30 seconds of sleep: how far the ring turned (mean, most, spread), then how hard it was shaken (mean, most, spread). */
+    case 0x72: {
+      if (b.length < 12) return null;
+      const a = o => b[o + 1] + b[o] / 255, g = o => (b[o] | (b[o + 1] & 15) << 8) / 4095 + (b[o + 1] >> 4);
+      return { acm: [a(0), a(2), a(4), g(6), g(8), g(10)].map(v => Math.round(v * 1e4) / 1e4) };
     }
     case 0x6a: return b.length >= 10 && b[6] < 120 && b[7] < 3 ? { hr: b[0] / 2, breath: b[4] / 8, moves: b[6], state: b[7] } : null;
     case 0x6f: {
@@ -382,6 +389,60 @@ function estimateStages(b, hr, hrv, moves) {
   return path.join('');
 }
 
+/* The sleep model: open_oura's own program, compiled to WebAssembly (third_party/sleep). It reads every heartbeat,
+   the movement and the skin temperature of a night and gives one stage per 30 seconds.
+   Returns input => stages, or null where the night cannot be staged. */
+async function sleepModel(wasm) {
+  const mod = await WebAssembly.compile(wasm), fresh = async () => (await WebAssembly.instantiate(mod)).exports;
+  let x = await fresh();
+  return async input => {
+    try {
+      const at = x.room(input.length); new Float64Array(x.memory.buffer, at, input.length).set(input); /* Making room can move the memory. */
+      const n = x.run(); if (n <= 0) return null;
+      return { first: x.first() / 1000, steps: new Uint8Array(x.memory.buffer, x.result(), n).slice() };
+    } catch { x = await fresh(); return null; } /* The program stopped. Its memory cannot be trusted any more. */
+  };
+}
+/* What the model needs of one night, as one list of numbers, or which readings cover too little of the night. */
+function sleepInput(b, raw, clock) {
+  const lo = b.start * 1000, hi = b.end * 1000, near = raw.filter(e => e.t >= b.start - 600 && e.t <= b.end + 600); if (!near.length) return { lack: 'everything' };
+  /* One clock for the whole night, so a small correction in the middle does not tear the heartbeats apart. */
+  const mid = near[near.length >> 1].ds, at = clock(mid), ms = ds => Math.round((at + (ds - mid) / 10) * 1000), inside = t => t >= lo && t <= hi;
+  const beats = [], moves = [], temps = [];
+  for (const { ds, d } of near) {
+    const t = ms(ds);
+    if (d.raw) { let u = t - d.raw.reduce((x, y) => x + y, 0); d.raw.forEach((v, i) => { if (inside(u)) beats.push([u, v, d.amp[i]]); u += v; }); }
+    else if (d.acm) { if (inside(t)) moves.push([t, ...[...d.acm].reverse()]); }
+    else d.temps.forEach((v, i) => { const u = t - 30000 * (d.temps.length - 1 - i); if (inside(u)) temps.push([u, v]); });
+  }
+  const covered = s => new Set(s.map(x => Math.floor((x[0] - lo) / 3e5))).size / Math.ceil((hi - lo) / 3e5);
+  const lack = [covered(beats) < .7 && 'heartbeats', covered(moves) < .7 && 'movement', covered(temps) < .5 && 'temperature'].filter(Boolean); if (lack.length) return { lack: lack.join(', ') };
+  const time = (x, y) => x[0] - y[0]; moves.sort(time); temps.sort(time);
+  /* Age, build and sex are not known to this app. The model takes them as missing. */
+  return { list: Float64Array.from([Math.round(lo), Math.round(hi), -1, -1, -1, beats.length, moves.length, temps.length, ...[beats, moves, temps].flatMap(s => s.flat())]) };
+}
+/* The model's 30 second steps as 5 minute steps for the picture, and the exact seconds of each stage.
+   A step of five minutes takes its most frequent stage, or awake from two minutes on. What the model left out at either end was spent awake. */
+function modelStages(b, { first, steps }) {
+  const n = Math.floor((b.end - b.start) / 300), count = Array.from({ length: n }, () => [0, 0, 0, 0]), spent = [0, 0, 0, 0]; if (n < 24) return null;
+  steps.forEach((s, i) => { if (s < 1 || s > 4) return; const k = Math.floor((first + i * 30 - b.start) / 300); if (k >= 0 && k < n) count[k][s - 1]++; spent[s - 1] += 30; });
+  spent[3] = Math.max(0, Math.round(b.end - b.start) - spent[0] - spent[1] - spent[2]);
+  if (!(spent[0] + spent[1] + spent[2])) return null;
+  return { stages: count.map(c => c[3] > 3 ? 3 : [3, 0, 2, 1].reduce((m, s) => c[s] > c[m] ? s : m)).join(''), spent };
+}
+
+/* Replaces the estimated stages of these nights with the model's, where the ring sent enough for it. `made` says what a
+   result was made from, so a night that has not changed keeps the one it has in `old`. Returns one word per night for the log. */
+async function modelNights(nights, raw, clock, model, old = []) {
+  const said = [];
+  for (const n of nights) {
+    const { list, lack } = sleepInput(n, raw, clock); if (lack) { said.push(`too little ${lack}`); continue; }
+    const made = [list.length, ...list.slice(0, 8)].join(), was = old.find(x => x.made === made); if (was) { Object.assign(n, { stages: was.stages, spent: was.spent, made }); said.push('kept'); continue; }
+    const out = await model(list), got = out && modelStages(n, out); if (got) Object.assign(n, got, { made }); said.push(got ? 'done' : 'failed');
+  }
+  return said;
+}
+
 /* Steps are estimated from the ring's movement level per minute (MET). Walking at 3 MET is close to 100 steps a minute.
    Cycling and other sport also raise the level, so this is a rough count. */
 const PACE = [[1.5, 0], [2, 35], [3, 100], [5, 118], [8, 160], [12, 172]];
@@ -392,10 +453,11 @@ function stepsPerMinute(met) {
 }
 
 function analyse(events, clock, place = makePlace()) {
-  const beats = [], hrv = [], breath = [], temp = [], spo2 = [], met = [], moves = [], beds = [], sleepTimes = [];
+  const raw = [], beats = [], hrv = [], breath = [], temp = [], spo2 = [], met = [], moves = [], beds = [], sleepTimes = [];
   for (const e of events) {
     const d = decode(e.tag, e.b); if (!d) continue;
     const t = clock(e.ds); if (t === null) continue;
+    if (e.tag === 0x60 || e.tag === 0x72 || e.tag === 0x75) raw.push({ ds: e.ds, t, d });
     if (e.tag === 0x80) for (const i of d.ibi) beats.push([t, 60000 / i]);
     else if (e.tag === 0x60) { if (d.ibi.length >= 3) beats.push([t, 60000 / median(d.ibi)]); }
     else if (e.tag === 0x5d) d.five.forEach((s, i) => { if (s.hrv) hrv.push([t + i * 300, s.hrv]); if (s.hr >= 30) beats.push([t + i * 300, s.hr]); });
@@ -432,7 +494,7 @@ function analyse(events, clock, place = makePlace()) {
   const days = new Map(), minutes = new Map(met.map(([t, m]) => [Math.floor(t / 60), m]));
   for (const [k, m] of minutes) { const id = place.day(k * 60); if (!days.has(id)) days.set(id, { steps: 0, active: 0 }); const d = days.get(id); d.steps += stepsPerMinute(m); if (m >= 3) d.active++; }
   for (const d of days.values()) d.steps = Math.round(d.steps);
-  return { hr, hrv, met, days, nights: [...nights.values()].sort((a, b) => b.end - a.end) };
+  return { hr, hrv, met, days, raw, nights: [...nights.values()].sort((a, b) => b.end - a.end) };
 }
 
 /* ---------- Export file ---------- */
