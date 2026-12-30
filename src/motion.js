@@ -1,5 +1,5 @@
 /* ---------- Movement ----------
-   Two kinds. Flow: a small program on the graphics chip that makes the four materials move like liquid metal.
+   Two kinds. Flow: a small program on the graphics chip that makes the five materials move like liquid metal.
    Everything else only moves or fades finished layers, which the browser does without drawing them again.
    Nothing moves when the device asks for reduced motion, and the app works the same without any of this. */
 const CALM = matchMedia('(prefers-reduced-motion:reduce)');

@@ -45,8 +45,14 @@ with sync_playwright() as p:
         # any day can be opened, with the arrows or the calendar, and Sleep follows
         tab(g,'Today'); now=g.inner_text('#when'); assert now.startswith('Today,') and g.is_disabled('[aria-label="Next day"]'); g.click('[aria-label="Previous day"]'); g.wait_for_selector('#when:has-text("Yesterday")'); drawn(g,f'demo-{name}-yesterday'); card(g,'Pulse'); g.wait_for_selector('text=Typical pulse'); assert g.locator('.line').count()==2
         g.click('text=Heart rate by hour'); assert g.locator('tbody tr').count()>=20; g.click('text=Heart rate by hour'); assert not g.locator('text=Measure pulse').count(); back(g); assert g.inner_text('#when').startswith('Yesterday')
-        for k in ('Steps','Variability'): v=g.inner_text(f'[data-card={k}] .serif'); card(g,k); assert g.inner_text('main h1')==v; assert g.locator('.col').count()>=5; drawn(g,f'demo-{name}-{k.lower()}'); g.go_back(); g.wait_for_selector('.wallet'); g.wait_for_timeout(500)
-        g.click('button.hi.pulse'); g.wait_for_selector('.close'); tab(g,'Ring'); g.wait_for_timeout(300); tab(g,'Today'); assert g.locator('.card').count()==4; g.click('[aria-label="Previous day"]')
+        for k in ('Steps','Variability','Temperature'): v=g.inner_text(f'[data-card={k}] .serif'); card(g,k); assert g.inner_text('main h1')==v; assert g.locator('.col').count()>=5; drawn(g,f'demo-{name}-{k.lower()}'); g.go_back(); g.wait_for_selector('.wallet'); g.wait_for_timeout(500)
+        # a night's value opens into its curve, bars answer the finger, and every curve can be read as a table
+        g.click('text=Back to today'); tab(g,'Sleep'); r=g.locator('.rows details'); assert r.count()>=4; r.first.locator('summary').click(); g.wait_for_selector('.rows details[open] .line'); drawn(g,f'demo-{name}-night-row'); tab(g,'Today')
+        card(g,'Temperature'); g.wait_for_selector('text=Skin through the day'); assert re.search(r'Skin, measured at \d\d:\d\d',g.inner_text('.page')) and '°C' in g.inner_text('.sheet'); assert g.locator('.col.range').count()==7
+        g.click('text=Temperature by hour'); assert g.locator('tbody tr').count()>=8; back(g)
+        card(g,'Steps'); x=g.locator('.bars.drag'); x.evaluate("n=>n.scrollIntoView({block:'center'})"); g.wait_for_timeout(900); was=x.inner_text(); o=x.bounding_box(); g.mouse.move(o['x']+o['width']*.42,o['y']+o['height']/2); g.mouse.down(); g.mouse.move(o['x']+o['width']*.45,o['y']+o['height']/2); got=x.inner_text(); g.mouse.up(); assert got!=was and '10:00' in got,(was,got)
+        g.click('text=Steps by hour'); assert g.locator('tbody tr').count()>=5; back(g); g.click('[aria-label="Previous day"]')
+        g.click('button.hi.pulse'); g.wait_for_selector('.close'); tab(g,'Ring'); g.wait_for_timeout(300); tab(g,'Today'); assert g.locator('.card').count()==5; g.click('[aria-label="Previous day"]')
         choose=lambda d: g.evaluate("d=>{const i=document.querySelector('.when input'),x=new Date();x.setDate(x.getDate()-d);i.value=dayId(x/1000);i.dispatchEvent(new Event('change'))}",d)
         choose(5); g.wait_for_selector('#when:has-text("Yesterday")',state='detached'); was=g.inner_text('#when'); tab(g,'Sleep'); assert was in g.inner_text('#when'),(was,g.inner_text('#when'))
         choose(200); until(g,"!document.querySelector('#when').textContent.includes(%r)"%was); tab(g,'Today'); assert g.inner_text('#when').startswith('Today,')
@@ -55,7 +61,7 @@ with sync_playwright() as p:
         tab(g,'Trends'); assert g.locator('.bar').count()==7; drawn(g,f'demo-{name}-week'); g.click('text=Month'); assert g.locator('.bar').count()==30; g.click('text=Year'); assert g.locator('.nights .day').count()==12
         g.click('text=Week'); t=g.inner_text('#range'); g.click('[aria-label="Previous period"]'); assert g.inner_text('#range')!=t and g.locator('.bar').count()==7; g.click('[aria-label="Next period"]'); assert g.inner_text('#range')==t and g.is_disabled('[aria-label="Next period"]')
         g.locator('.bar').nth(3).click(); g.wait_for_selector('text=Asleep about')
-        tab(g,'Ring'); drawn(g,f'demo-{name}-ring')
+        tab(g,'Ring'); drawn(g,f'demo-{name}-ring'); assert re.search(r'about \d+ days left',g.inner_text('.battery')) and 'Uses in a day' in g.inner_text('main') and 'Last charged' in g.inner_text('main')
     if 'demo' in PART:
         tab(g,'Today'); g.click('text=Measure pulse'); until(g,"+document.querySelector('#live h1').textContent>40"); g.screenshot(path='shots/live.png'); g.click('text=Stop measuring'); g.wait_for_selector('#live',state='detached',timeout=20000)
         g.click('text=Measure pulse'); g.wait_for_selector('#live'); g.wait_for_timeout(300); g.go_back(); g.wait_for_selector('#live',state='detached',timeout=20000); assert g.url.endswith('#demo')
@@ -134,7 +140,7 @@ with sync_playwright() as p:
         def screens(g):
             out=[]; tab(g,'Sleep'); g.wait_for_selector('text=In bed,')
             for _ in range(3): out.append(page_text(g)); g.click('[aria-label="Previous night"]'); g.wait_for_timeout(300)
-            tab(g,'Today'); g.wait_for_selector('.wallet'); out.append(g.inner_text('main')); card(g,'Pulse'); out.append(re.sub(r'(Latest pulse\nat )[\d:]+',r'\1',g.inner_text('.page'))); back(g); tab(g,'Trends'); out.append(g.inner_text('main')); tab(g,'Sleep'); g.evaluate("pick(null)"); return out
+            tab(g,'Today'); g.wait_for_selector('.wallet'); out.append(re.sub(r'(last, at )[\d:]+',r'\1',g.inner_text('main'))); card(g,'Pulse'); out.append(re.sub(r'(Latest pulse\nat )[\d:]+',r'\1',g.inner_text('.page'))); back(g); tab(g,'Trends'); out.append(g.inner_text('main')); tab(g,'Sleep'); g.evaluate("pick(null)"); return out
         bare=lambda x: [t.replace(', Bratislava time','').replace(', UTC+1 time','').replace('UTC+1','Bratislava') for t in x]
         home=screens(g); assert 'Bratislava' in home[0] and 'Bratislava time' not in home[0],home[0]
         g.fly('Europe/Sofia')
@@ -171,7 +177,7 @@ with sync_playwright() as p:
         g.click('text=Install key and sync'); g.wait_for_selector('text=Synced.',timeout=60000); tab(g,'Sleep'); g.wait_for_selector('text='+FULL); new=g.inner_text('.page')
         g.evaluate("DB.tx(['meta','nights'],'readwrite',t=>{const s=t.objectStore('nights');s.getAll().onsuccess=e=>{for(const n of e.target.result){delete n.spent;delete n.made;s.put(n)}};t.objectStore('meta').put(3,'analysis')})")
         g.add_init_script("window.Worker=class extends Worker{postMessage(x){setTimeout(()=>super.postMessage(x),1500)}}"); g.reload(); tab(g,'Sleep'); g.wait_for_selector('text='+ROUGH); assert g.evaluate('!!S.busy')
-        g.wait_for_selector('text='+FULL,timeout=30000); assert g.inner_text('.page')==new and g.evaluate("DB.get('analysis')")==4 and not g.evaluate('S.busy')
+        g.wait_for_selector('text='+FULL,timeout=30000); assert g.inner_text('.page')==new and g.evaluate("DB.get('analysis')")==5 and not g.evaluate('S.busy')
     if 'walk' in PART:
         # the walking sensor: a ring may refuse it or not know it, and switching it off by hand lasts
         for no in ('unknown','refused',''):
@@ -192,7 +198,7 @@ with sync_playwright() as p:
             g.add_init_script(('window.__none=true;' if none else '')+ALLOW); g.goto(U+'#demo'); g.wait_for_selector('text=Synced.',timeout=30000); return g
         flows="document.querySelectorAll('.flow').length"; ran="document.getAnimations().filter(a=>a.playState==='running'&&a.timeline===document.timeline).length"
         pixels="(()=>{const c=document.querySelector('.flow'),d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let s=0,h=0;for(let i=0;i<d.length;i+=4){s+=d[i];h=(h*31+d[i])|0}return [s/d.length*4,h]})()"
-        g=demo(); until(g,flows+'===4'); a=g.evaluate(pixels); g.wait_for_timeout(900); z=g.evaluate(pixels); assert a[0]>5 and a[1]!=z[1],'the metal does not move'
+        g=demo(); until(g,flows+'===5'); a=g.evaluate(pixels); g.wait_for_timeout(900); z=g.evaluate(pixels); assert a[0]>5 and a[1]!=z[1],'the metal does not move'
         # words and digits end as plain text, whatever was moving, and nothing keeps running
         for t in ('Sleep','Trends','Ring','Today'):
             tab(g,t); until(g,"!document.querySelector('.dg,.w')&&!%s"%ran,8); assert g.locator('nav [aria-current]').inner_text().strip()==t and g.locator('nav i').count()==1

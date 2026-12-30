@@ -44,7 +44,7 @@ class SimRing {
           add(t + 1, 0x5d, [Math.round(bpm), Math.max(8, Math.round(p.hrv + 8 * x + (deep ? 12 : 0) - (rem ? 8 : 0) + (rnd() - .5) * 9))]);
           add(t + 2, 0x6a, [Math.round(bpm * 2), 0, 0, 0, Math.round((p.breath + rnd() - .3) * 8), 4, stir ? 30 : Math.floor(rnd() * (deep ? 2 : 4)), 1, 0, 0]);
           if (p.bare) continue;
-          if (!full) add(t + 3, 0x75, le(Math.round((p.temp + rnd() * .4) * 100), 2));
+          if (!full) add(t + 3, 0x75, le(Math.round((p.temp + rnd() * .4 + Math.sin(t / 2600) * .15) * 100), 2));
           const r = Math.round((.66 + p.ox + rnd() * .05) * 16384); add(t + 4, 0x8b, [0, r >> 8, r & 255, 200]);
         }
         add(up + 600, 0x76, [...le(this.ds(bed), 4), ...le(this.ds(up), 4)]);
@@ -53,6 +53,19 @@ class SimRing {
       /* Movement levels, one byte per minute in tenths of a MET. */
       for (let t = up; t + 780 < next; t += 780) add(t, 0x50, [1, ...Array.from({ length: 13 }, (_, i) => { const h = (t - m) / 3600 + i / 60; return running(h) ? 82 + Math.floor(rnd() * 16) : walking(h) ? 30 + Math.floor(rnd() * 14) : rnd() < .035 * p.move ? 18 + Math.floor(rnd() * 14) : 10 + Math.floor(rnd() * 5); })]);
     }
+    /* Skin temperature all day from three places on the ring, warm at night and cooler outside, and an hour on the table on some evenings. */
+    for (let d = a; d <= b; d++) {
+      const p = this.night(d), next = this.night(d + 1).bed;
+      for (let t = p.off ? p.up : p.bed; t < next; t += d >= -3 ? 300 : 1800) {
+        const h = (t - p.m) / 3600, out = (h > 8 && h < 9) || (h > 17.2 && h < 18.2), wave = Math.sin(t / 2900) * .5 + Math.sin(t / 1130) * .3 + Math.sin(t / 401) * .12, table = d % 2 && h > 20 && h < 21, asleep = t < p.up;
+        if (asleep && p.bare) continue;
+        const v = table ? 24 + wave : asleep ? p.temp - .2 + wave * .4 - 1.6 * Math.exp((p.bed - t) / 1500) : p.temp - 1.7 + wave + .9 * Math.sin((h - 12) / 4) - (out ? 3.1 : 0);
+        add(t + 6, 0x46, [v - .55, v, v + .4].flatMap(x => [...le(Math.round(x * 100), 2)]));
+      }
+    }
+    /* The battery loses about 14 % a day and is charged at 20. Written down once per percent. */
+    const level = t => { const x = (this.scene.battery ?? 87) + (now - t) / 86400 * 14; return x <= 100 ? x : 20 + (x - 100) % 80; };
+    for (let t = this.t0 + 3 * 86400, was = 0; t < now; t += 1800) { const x = Math.min(100, Math.ceil(level(t))); if (x !== was) add(t, 0x61, [0x24, was = x, ...le(3600 + x * 7, 2), 0]); }
     return out.sort((x, y) => x.ds - y.ds);
   }
   /* Five minutes of a night in full. The pulse follows the breath: slowly and evenly in deep sleep, unevenly in REM. */
@@ -69,7 +82,7 @@ class SimRing {
     for (let k = 0; k < 10; k++) {
       const big = (stir && k >= awake) || rnd() < (deep ? .003 : rem ? .04 : .02), a = big ? .5 + rnd() * 9 : rnd() * .12, g = big ? .02 + rnd() * .2 : .002 + rnd() * .003;
       add(t + k * 30 + 12, 0x72, [fp(a), fp(a * (3 + rnd() * 3)), fp(a * .7), q(g), q(g * (big ? 8 : 2)), q(g * .8)].flat());
-      if (!p.bare && k % 5 === 4) add(t + k * 30 + 14, 0x75, Array.from({ length: 5 }, () => le(Math.round((p.temp + .25 + norm() * .05) * 100), 2)).flatMap(x => [...x]));
+      if (!p.bare && k % 5 === 4) add(t + k * 30 + 14, 0x75, Array.from({ length: 5 }, () => le(Math.round((p.temp + .25 + norm() * .05 + Math.sin(t / 2600) * .15) * 100), 2)).flatMap(x => [...x]));
     }
   }
   close() { this.stopped = true; clearInterval(this.beat); }

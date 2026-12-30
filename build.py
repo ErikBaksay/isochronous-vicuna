@@ -6,7 +6,7 @@ model=base64.b64encode(gzip.compress(open('src/sleep.wasm','rb').read(),9,mtime=
 b64=lambda f:base64.b64encode(open(f,'rb').read()).decode()
 css=r('src/style.css')
 for n in ('young-serif','gantari'): css=css.replace('FONT:'+n,b64(f'src/{n}.woff2'))
-for n in ('sleep','pulse','steps','calm'): css=css.replace('PIC:'+n,b64(f'src/{n}.webp'))
+for n in ('sleep','pulse','steps','calm','warm'): css=css.replace('PIC:'+n,b64(f'src/{n}.webp'))
 html=f'''<!DOCTYPE html>
 <html lang="en">
 <head>

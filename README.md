@@ -2,7 +2,7 @@
 
 A web app for the Oura Ring 4 that talks to the ring directly over Bluetooth. No account, no cloud, no subscription. Everything is stored in the browser, and the page cannot send data anywhere. It only loads its own files.
 
-Today, sleep, trends over a week, month and year, live pulse, export and import. It can be installed like an app and then opens offline.
+Today, sleep, skin temperature by day and night, steps by hour, trends over a week, month and year, live pulse, how long the battery will last, export and import. It can be installed like an app and then opens offline.
 
 Needs Chrome on Android (or desktop Chrome with Bluetooth). Safari and Chrome on iPhone have no Web Bluetooth; the demo works there too.
 

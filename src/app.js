@@ -85,7 +85,7 @@ class BleLink {
 }
 
 /* ---------- State ---------- */
-const S = { cfg: null, ring: null, link: null, device: null, busy: '', live: null, bpm: null, info: {}, modes: {}, hr: [], nights: [], days: {}, zones: [], pids: [], tab: 'Today', day: null, card: null, back: 0, pulse: new Map(), period: 'Week', open: new Set(), step: 1, draft: null, showAll: false, saved: false };
+const S = { cfg: null, ring: null, link: null, device: null, busy: '', live: null, bpm: null, info: {}, modes: {}, hr: [], skin: [], power: [], nights: [], days: {}, zones: [], pids: [], tab: 'Today', day: null, card: null, back: 0, pulse: new Map(), period: 'Week', open: new Set(), step: 1, draft: null, showAll: false, saved: false };
 const lines = [];
 /* The log holds step names and results only. Never the key, the challenge, the serial or any health value. */
 function log(t) { lines.push(`${new Date().toLocaleTimeString('en-GB')} ${t}`); if (lines.length > 600) lines.shift(); const p = $('#log'); if (p) p.textContent = lines.join('\n'); }
@@ -183,9 +183,9 @@ async function sync(ring) {
   /* The walking sensor is switched on once. After that the switch on the Ring page decides. A ring without it just says no. */
   if (!cfg.steps && S.modes[F.STEPS] === 0) { const r = await ring.setMode(F.STEPS, 1); S.modes[F.STEPS] = await ring.mode(F.STEPS); log(`walking sensor: ${S.modes[F.STEPS] ? 'switched on' : 'the ring said no'}, status ${r}`); }
   if (S.modes[F.STEPS] != null) cfg.steps = true;
-  const before = cfg.cursor; let top = 0; const seen = {}, rung = [], now = () => Math.floor(Date.now() / 1000);
+  const before = cfg.cursor; let top = 0; const seen = {}, rung = [], warm = [], notes = {}, now = () => Math.floor(Date.now() / 1000);
   const { total } = await ring.drain(cfg.cursor, async (events, next, left, sum) => {
-    for (const e of events) { seen[e.tag] = (seen[e.tag] || 0) + 1; top = Math.max(top, e.ds); }
+    for (const e of events) { seen[e.tag] = (seen[e.tag] || 0) + 1; top = Math.max(top, e.ds); if (e.tag === 0x46) warm.push([e.ds, e.b.length >> 1]); if (e.tag === 0x61) { const k = e.b.every(x => x > 31 && x < 127) ? 'text' : `0x${hex(e.b.slice(0, 1))}`; notes[k] = (notes[k] || 0) + 1; } }
     await DB.tx(['events', 'anchors', 'meta'], 'readwrite', t => {
       for (const e of events) {
         t.objectStore('events').put({ pid: cfg.pid, ds: e.ds, tag: e.tag, h: hex(e.b) });
@@ -199,8 +199,10 @@ async function sync(ring) {
   /* This sync is written down by name. The rest came from other devices with the same key. */
   await keepZones([...rung.filter(x => x.t < now() - 600), ...zoneNow()]);
   if (total && !seen[0x42]) await DB.tx('anchors', 'readwrite', t => { t.objectStore('anchors').put({ pid: cfg.pid, ds: top, unix: now() }); });
+  if (S.info.battery != null) { const p = await DB.get('power') || {}; (p[cfg.pid] ||= []).push([now(), S.info.battery, 1]); await DB.set('power', p); }
   cfg.last = now(); cfg.battery = S.info.battery; cfg.fw = S.info.fw; await DB.set('cfg', cfg);
-  log(`history: ${total} new. ${Object.entries(seen).map(([t, n]) => `0x${(+t).toString(16)}×${n}`).join(' ')}`);
+  log(`history: ${total} new. ${Object.entries(seen).map(([t, n]) => `0x${(+t).toString(16)}×${n}`).join(' ')}`); if (warm.length) log(`temperature: ${warm.length} records, ${[...new Set(warm.map(x => x[1]))].join(' or ')} values each, mostly ${median(warm.slice(1).map((x, i) => (x[0] - warm[i][0]) / 10))} s apart`);
+  if (Object.keys(notes).length) log(`ring notes: ${Object.entries(notes).map(([k, n]) => `${k}×${n}`).join(' ')}`);
   S.day = null; await digest(cfg.pid, Math.max(0, before - 3.5 * 864000)); await load();
   return total ? `Synced. ${total} new records.` : 'Synced. Nothing new on the ring.';
 }
@@ -242,12 +244,13 @@ function openModel() {
 /* Works out nights and days from the stored records, ten days at a time so a long history fits in memory.
    A night or day that began before the first record read is skipped: half of it would replace the full one. */
 async function digest(pid, from) {
-  const clock = makeClock(await DB.all('anchors', pid)), end = await DB.last(pid), step = 8640000, days = await DB.get('days') || {}, model = openModel(), said = [];
+  const clock = makeClock(await DB.all('anchors', pid)), end = await DB.last(pid), step = 8640000, days = await DB.get('days') || {}, model = openModel(), said = [], all = await DB.get('power') || {}, since = from ? clock(from) : 0, power = (all[pid] || []).filter(x => x[2] || x[0] < since);
   if (!from) for (const id in days) if (days[id].pid === pid) delete days[id];
   for (let a = from; a <= end; a += step) {
     const rows = await DB.range('events', pid, a, a + step + 1300000); if (!rows.length) continue;
     const r = analyse(parse(rows), clock, place), t0 = a ? clock(a) : 0, t1 = clock(a + step), last = a + step > end;
     const mine = t => t >= t0 && (last || t < t1);
+    power.push(...r.power.filter(x => mine(x[0])));
     const fresh = r.nights.filter(n => mine(n.start)), old = await DB.all('nights', pid), gone = old.filter(n => mine(n.start) && !fresh.some(x => x.day === n.day));
     if (fresh.length) say('Working out your sleep…');
     said.push(...await modelNights(fresh, r.raw, clock, model.run, old));
@@ -255,32 +258,34 @@ async function digest(pid, from) {
     for (const [id, d] of r.days) if (mine(dayStart(id, place.at(Date.parse(`${id}T12:00:00Z`) / 1000))) || !a) days[id] = days[id] && days[id].pid !== pid && days[id].steps > d.steps ? days[id] : { pid, ...d };
   }
   model.close(); if (said.length) log(`sleep model: ${[...new Set(said)].map(x => `${x}×${said.filter(y => y === x).length}`).join('; ')}`);
-  await DB.set('days', days);
+  await DB.set('days', days); all[pid] = power.sort((x, y) => x[0] - y[0]).slice(-3000); await DB.set('power', all);
 }
 /* The history of every ring setup is shown together, so a reset or an import does not hide old nights. */
 async function load() {
   const best = new Map(), size = n => (n.hr?.length ? 1e6 : 0) + n.end - n.start;
   for (const pid of S.pids) for (const n of await DB.all('nights', pid)) if (!best.has(n.day) || size(n) > size(best.get(n.day))) best.set(n.day, n);
-  S.nights = [...best.values()].sort((a, b) => b.end - a.end); S.days = await DB.get('days') || {}; S.hr = []; S.pulse = new Map();
+  S.nights = [...best.values()].sort((a, b) => b.end - a.end); S.days = await DB.get('days') || {}; S.hr = []; S.skin = []; S.power = []; S.pulse = new Map();
   const pid = S.cfg?.pid ?? S.pids.at(-1); if (pid === undefined) return;
   const end = await DB.last(pid); if (end < 0) return;
-  S.hr = analyse(parse(await DB.range('events', pid, Math.max(0, end - 1728000), end + 1)), makeClock(await DB.all('anchors', pid))).hr;
+  S.power = (await DB.get('power'))?.[pid] || [];
+  ({ hr: S.hr, skin: S.skin } = analyse(parse(await DB.range('events', pid, Math.max(0, end - 1728000), end + 1)), makeClock(await DB.all('anchors', pid)), place));
 }
 
-/* Every five minute pulse of one calendar day, worked out from the raw records of all ring setups. */
+/* Every five minute pulse and skin temperature of one calendar day, worked out from the raw records of all ring setups. */
 async function pulseOf(day) {
-  const noon = Date.parse(`${day}T12:00:00Z`) / 1000, from = noon - 97200, to = noon + 97200, found = new Map();
+  const noon = Date.parse(`${day}T12:00:00Z`) / 1000, from = noon - 97200, to = noon + 97200, hr = new Map(), skin = new Map();
   for (const pid of S.pids) {
     const clock = makeClock(await DB.all('anchors', pid)), end = await DB.last(pid); if (end < 0) continue;
     const at = t => { let lo = 0, hi = end + 1; while (lo < hi) { const m = (lo + hi) >>> 1; if (clock(m) < t) lo = m + 1; else hi = m; } return lo; };
-    for (const [t, v] of analyse(parse(await DB.range('events', pid, at(from - 7200), at(to + 7200))), clock).hr) if (place.day(t) === day && !found.has(t)) found.set(t, v);
+    const r = analyse(parse(await DB.range('events', pid, at(from - 7200), at(to + 7200))), clock, place);
+    for (const [into, list] of [[hr, r.hr], [skin, r.skin]]) for (const [t, v] of list) if (place.day(t) === day && !into.has(t)) into.set(t, v);
   }
-  return [...found].sort((a, b) => a[0] - b[0]);
+  const sorted = m => [...m].sort((a, b) => a[0] - b[0]); return { hr: sorted(hr), skin: sorted(skin) };
 }
 /* The day the screens show. null is the newest: today, and the latest night. */
 async function pick(day) {
   const from = S.day || today(); S.day = day && day < today() ? day : null; const cache = S.pulse;
-  if (S.day && S.tab === 'Today' && !cache.has(day)) cache.set(day, await pulseOf(day).catch(e => { log(`day: ${e.message}`); return []; }));
+  if (S.day && S.tab === 'Today' && !cache.has(day)) cache.set(day, await pulseOf(day).catch(e => { log(`day: ${e.message}`); return { hr: [], skin: [] }; }));
   render((S.day || today()) < from ? 'older' : 'newer'); scrollTo(0, 0);
 }
 
@@ -339,12 +344,14 @@ const importAll = file => run('Reading the file', async () => {
 /* ---------- Screens ---------- */
 const TABS = ['Today', 'Sleep', 'Trends', 'Ring'];
 const ICONS = { Today: 'M12 7.8a4.2 4.2 0 1 0 0 8.4 4.2 4.2 0 0 0 0-8.4M12 2.8v2M12 19.2v2M2.8 12h2M19.2 12h2M5.5 5.5l1.4 1.4M17.1 17.1l1.4 1.4M5.5 18.5l1.4-1.4M17.1 6.9l1.4-1.4', Sleep: 'M20 14.2A8.3 8.3 0 1 1 9.8 4a6.6 6.6 0 0 0 10.2 10.2z', Trends: 'M4 19V11M10 19V5M16 19v-6M21 19V8', Ring: 'M12 6a7.2 7.2 0 1 0 0 14.4A7.2 7.2 0 0 0 12 6M9 4h6',
-  Pulse: 'M12 20S4 15.2 4 9.5a4.3 4.3 0 0 1 8-2.2 4.3 4.3 0 0 1 8 2.2C20 15.2 12 20 12 20z', Steps: 'M4 17.5 9 12l3.5 3L20 7M15 7h5v5', Variability: 'M2.5 12.5h4l2.4-6 4.2 12 2.8-8 1.3 2h4.3', L: 'M14.5 5.5 8 12l6.5 6.5', R: 'M9.5 5.5 16 12l-6.5 6.5', Down: 'M6 9.5l6 6 6-6', X: 'M6 6l12 12M18 6 6 18' };
+  Pulse: 'M12 20S4 15.2 4 9.5a4.3 4.3 0 0 1 8-2.2 4.3 4.3 0 0 1 8 2.2C20 15.2 12 20 12 20z', Steps: 'M4 17.5 9 12l3.5 3L20 7M15 7h5v5', Variability: 'M2.5 12.5h4l2.4-6 4.2 12 2.8-8 1.3 2h4.3', Temperature: 'M9.3 13.6V5.4a2.7 2.7 0 0 1 5.4 0v8.2a4.3 4.3 0 1 1-5.4 0zM12 9v7.4', L: 'M14.5 5.5 8 12l6.5 6.5', R: 'M9.5 5.5 16 12l-6.5 6.5', Down: 'M6 9.5l6 6 6-6', X: 'M6 6l12 12M18 6 6 18' };
 const icon = (name, size = 24, w = 2) => svg('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, svg('path', { pathLength: 1, d: ICONS[name] }));
-/* The four subjects, each with its own material. */
-const TOPIC = { Sleep: 'sleep', Pulse: 'pulse', Steps: 'steps', Variability: 'calm' };
+/* The five subjects, each with its own material. */
+const TOPIC = { Sleep: 'sleep', Pulse: 'pulse', Steps: 'steps', Variability: 'calm', Temperature: 'warm' };
 /* Per measure: name, digits, unit, and how far from your usual still counts as usual. */
 const KEYS = { low: ['Lowest pulse', 0, '', 2], avg: ['Average pulse', 0, '', 2], hrv: ['Variability', 0, ' ms', 4], breath: ['Breathing', 1, '', .4], temp: ['Skin', 1, ' °C', .2], spo2: ['Oxygen', 0, '%', 1] };
+/* How each night reading is drawn: colour, least height of the scale, and the point it rests on. */
+const CURVE = { hrv: ['#24453e', 20, 'high'], breath: ['#5a2140', 3, 'low'], temp: ['#8f2f41', 1, 'high'], spo2: ['#5a2140', 4, 'low'], moves: ['#744200', 4, 'high'] };
 const show = (k, v) => v == null ? 'No data' : num(v, KEYS[k][1]) + KEYS[k][2];
 function usual(k, i) { const v = S.nights.slice(i + 1, i + 15).map(n => n[k]).filter(x => x != null); return v.length >= 3 ? median(v) : null; }
 function versus(k, i) {
@@ -378,6 +385,12 @@ const list = (...rows) => { const r = rows.flat().filter(Boolean); return r.leng
 const btn = (t, on, a = {}) => el('button', { class: 'btn', onclick: on, disabled: !!S.busy, ...a }, t);
 const quiet = (t, on, a = {}) => btn(t, on, { class: 'btn soft', ...a });
 const act = (name, note, go, on, a = {}) => el('button', { class: 'item', onclick: on, disabled: !!S.busy, ...a }, el('span', { class: 't' }, name, el('small', {}, note)), el('span', { class: 'go' }, go));
+/* Lowest, typical and highest of every hour, for whoever wants the numbers. */
+function byHour(name, series, d) {
+  const h = new Map(); for (const [t, x] of series) { const o = offset(place.at(t), t), k = Math.floor((t + o) / 3600) * 3600 - o; if (!h.has(k)) h.set(k, []); h.get(k).push(x); }
+  return h.size > 0 && fold(name, table(['Hour', 'Lowest', 'Typical', 'Highest'], [...h].reverse().map(([k, x]) => [clockText(k), ...[Math.min(...x), median(x), Math.max(...x)].map(y => num(y, d))])));
+}
+const table = (head, rows) => el('table', {}, el('thead', {}, el('tr', {}, head.map(t => el('th', { scope: 'col' }, t)))), el('tbody', {}, rows.map(r => el('tr', {}, r.map(t => el('td', {}, t))))));
 const measure = (cls = 'btn soft big wide') => S.cfg && btn('Measure pulse', live, { class: cls });
 function fold(name, ...kids) { const d = el('details', { ontoggle: () => { if (d.isConnected) d.open ? S.open.add(name) : S.open.delete(name); } }, el('summary', {}, name), ...kids); d.open = S.open.has(name); return d; }
 /* Two kinds of page: text on cream (a, b and c are its blocks), and a material with a sheet over it. */
@@ -416,19 +429,40 @@ function hours(start, end, w, zone) {
   for (let t = Math.ceil(start / 900) * 900; t < end; t += 900) { const x = X(t), c = clockText(t, zone); if (c.endsWith(':00') && c.slice(0, 2) % every === 0 && x > 20 && x < w - 20 && x - last > 40) { last = x; out.push(el('span', { style: `left:${x.toFixed(1)}px` }, c)); } }
   return el('div', { class: 'hours', 'aria-hidden': 'true' }, out);
 }
-/* Pulse over time. Drag along it to read any moment; letting go returns to the lowest point. */
-function heartLine({ hr, start, end, zone }, w, name) {
-  const s = soft(soft(hr)), low = hr.reduce((b, p, i) => p[1] < hr[b][1] ? i : b, 0), dip = hr[low][1] - s[low][1];
-  for (const p of s) p[1] += dip * Math.exp(-(((p[0] - hr[low][0]) / 900) ** 2)); /* the line goes through the real lowest reading */
-  const v = s.map(p => p[1]), lo = Math.min(...v), hi = Math.max(lo + 10, ...v);
+const weekdays = (start, end, w) => el('div', { class: 'hours', 'aria-hidden': 'true' }, Array.from({ length: 8 }, (_, i) => shift(place.day(start), i)).map(d => { const x = (dayStart(d, place.at(end)) + 43200 - start) / (end - start) * w; return x > 16 && x < w - 16 && el('span', { style: `left:${x.toFixed(1)}px` }, when(d, { weekday: 'short' })); }));
+/* One measure over time. Drag along it to read any moment; letting go returns to the point it rests on: the lowest, highest or last. */
+function heartLine({ hr, start, end, zone, rest = 'low', least = 10, color, even = true, week, text: say = v => num(v) }, w, name) {
+  const s = even ? soft(soft(hr)) : hr.map(p => [...p]), low = rest === 'last' ? hr.length - 1 : hr.reduce((b, p, i) => (rest === 'low' ? p[1] < hr[b][1] : p[1] > hr[b][1]) ? i : b, 0), dip = hr[low][1] - s[low][1];
+  for (const p of s) p[1] += dip * Math.exp(-(((p[0] - hr[low][0]) / 900) ** 2)); /* the line goes through that real reading */
+  const v = s.map(p => p[1]), mid = (Math.min(...v) + Math.max(...v)) / 2, lo = Math.min(mid - least / 2, ...v), hi = Math.max(mid + least / 2, ...v), gap = week ? Infinity : Math.min(7200, Math.max(2400, 3 * median(hr.slice(1).map((p, i) => p[0] - hr[i][0]))));
   const pts = s.map(([t, b]) => [3 + (t - start) / (end - start) * (w - 6), 34 + (hi - b) / (hi - lo) * 78, t]), g = svg('svg', { width: w, height: 122, viewBox: `0 0 ${w} 122`, role: 'img', 'aria-label': name });
-  g.append(svg('path', { class: 'draw', pathLength: 1, d: pts.map((q, i) => `${i && q[2] - pts[i - 1][2] < 2400 ? 'L' : 'M'}${q[0].toFixed(1)} ${q[1].toFixed(1)}`).join(''), fill: 'none', stroke: 'currentColor', 'stroke-width': 3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+  g.append(svg('path', { class: 'draw', pathLength: 1, d: pts.map((q, i) => `${i && q[2] - pts[i - 1][2] < gap ? 'L' : 'M'}${q[0].toFixed(1)} ${q[1].toFixed(1)}`).join(''), fill: 'none', stroke: 'currentColor', 'stroke-width': 3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
   const dot = svg('circle', { r: 7, fill: '#3a1408', stroke: '#f6e6d2', 'stroke-width': 3 }), text = svg('text', { 'text-anchor': 'middle' }); g.append(dot, text);
-  const put = i => { const [x, y, t] = pts[i], c = Math.min(w - 42, Math.max(42, x)); dot.setAttribute('cx', x); dot.setAttribute('cy', y); text.setAttribute('x', c); text.setAttribute('y', Math.max(15, Math.min(y, ...pts.filter(q => Math.abs(q[0] - c) < 46).map(q => q[1])) - 15)); text.textContent = `${num(hr[i][1])} at ${clockText(t, zone)}`; };
-  const box = el('div', { class: 'line' }, g, hours(start, end, w, zone)), at = e => { const x = e.clientX - box.getBoundingClientRect().left; let b = 0; pts.forEach((q, i) => { if (Math.abs(q[0] - x) < Math.abs(pts[b][0] - x)) b = i; }); put(b); };
+  const put = i => { const [x, y, t] = pts[i], label = `${say(hr[i][1])} ${week ? dateText(t).split(' ')[0] : 'at'} ${clockText(t, zone)}`, half = label.length * 4.5, c = Math.min(w - half, Math.max(half, x)); dot.setAttribute('cx', x); dot.setAttribute('cy', y); text.setAttribute('x', c); text.setAttribute('y', Math.max(15, Math.min(y, ...pts.filter(q => Math.abs(q[0] - c) < half + 4).map(q => q[1])) - 15)); text.textContent = label; };
+  const box = el('div', { class: 'line', ...(color && { style: `color:${color}` }) }, g, week ? weekdays(start, end, w) : hours(start, end, w, zone)), at = e => { const x = e.clientX - box.getBoundingClientRect().left; let b = 0; pts.forEach((q, i) => { if (Math.abs(q[0] - x) < Math.abs(pts[b][0] - x)) b = i; }); put(b); };
   for (const k of ['pointermove', 'pointerdown']) box.addEventListener(k, at); for (const k of ['pointerleave', 'pointercancel']) box.addEventListener(k, () => put(low)); put(low); return box;
 }
 const nightLine = (n, w) => n.hr?.length > 5 && el('section', { class: 'panel' }, el('h2', {}, 'Pulse through the night'), heartLine(n, w - 20, `Pulse through the night, lowest ${num(n.low)} at ${clockText(lowAt(n), n.zone)}`));
+
+/* One reading of the night: its middle value in a row, and its whole curve when the row is opened. */
+const curveOf = (n, k) => (n.lines?.[k] || []).flatMap((v, i) => v === null ? [] : [[n.start + i * 300 + 150, v]]);
+function nightCurve(n, k, w, title) {
+  const c = curveOf(n, k), [color, least, rest] = CURVE[k], top = Math.max(...c.map(x => x[1])), text = k === 'moves' ? v => v < top * .12 ? 'still' : v < top * .45 ? 'some' : 'a lot' : v => show(k, v);
+  return c.length > 5 && el('section', { class: 'panel' }, title && el('h2', {}, title), heartLine({ hr: c, start: n.start, end: n.end, zone: n.zone, color, least, rest, text }, w - 20, `${KEYS[k]?.[0] || 'Movement'} through the night`));
+}
+function nightRows(n, i, w, keys) {
+  return el('div', { class: 'rows' }, keys.map(k => {
+    let name = 'Movement', val, note; const c = curveOf(n, k);
+    if (k === 'moves') {
+      if (n.moves == null || c.length < 6) return null;
+      const u = usual('moves', i), x = u ? n.moves / u : 0; val = !u ? '' : x > 1.3 ? 'Restless' : x < .75 ? 'Calmer' : 'As usual'; note = `most at ${clockText(c.reduce((a, b) => b[1] > a[1] ? b : a)[0], n.zone)}`;
+    } else { name = KEYS[k][0]; val = show(k, n[k]); note = versus(k, i); }
+    const words = [el('span', { class: 't' }, name, note && el('small', {}, note))], chart = nightCurve(n, k, w);
+    if (!chart) return el('div', { class: 'item' }, words, el('span', { class: 'val' }, val));
+    const s = soft(c), line = spark(Array.from({ length: Math.min(24, s.length) }, (_, j, a = Math.min(24, s.length)) => s[Math.round(j * (s.length - 1) / (a - 1))][1])); line.style.color = CURVE[k][0];
+    const d = fold(name, chart); d.firstChild.replaceChildren(...words, line, el('span', { class: 'val' }, val)); d.firstChild.addEventListener('click', () => d.classList.add('open')); return d;
+  }));
+}
 
 const LAYERS = [['Deep', 0, '#451634'], ['Light', 1, '#a34a5c'], ['REM', 2, '#e5743d'], ['Awake', 3, '#dc9b34']];
 function stagesBox(n, w) {
@@ -443,13 +477,29 @@ function stagesBox(n, w) {
 }
 /* Bars cut out of one picture of the material, so it runs on from bar to bar. items: { v, text, label, name, on, open } */
 function bars(topic, items, w, h, cls = '') {
-  const step = w / items.length, gap = Math.min(10, step * .2), b = step - gap, top = Math.max(...items.map(x => x.v || 0)), few = items.length <= 7, r = Math.min(12, b / 2.4), X = i => (i + .5) * step, at = items.findLastIndex(x => x.v === top);
+  const step = w / items.length, gap = Math.min(10, step * .2), b = step - gap, top = Math.max(...items.map(x => x.v || 0)), few = items.length <= 7, r = Math.min(12, b / 2.4), X = i => (i + .5) * step, at = items.findLastIndex(x => x.v === top), half = x => Math.max(18, (x.text || '').length * 3.6), put = i => `left:${Math.min(w - half(items[i]), Math.max(half(items[i]), X(i))).toFixed(1)}px;bottom:${((items[i].v ? Math.max(4, items[i].v / top * h) : 0) + 3).toFixed(1)}px`;
   const pic = Math.max(w, h * .85);
-  return el('div', { class: `bars ${cls}`, style: `width:${w}px;height:${h}px` }, items.map((x, i) => {
+  const box = el('div', { class: `bars ${cls}`, style: `width:${w}px;height:${h}px` }, items.map((x, i) => {
     const bh = x.v ? Math.max(4, x.v / top * h) : 0, left = i * step + gap / 2;
     return [bh > 0 && el('i', { class: `col mat ${topic}`, style: `--i:${few ? i : i / 4};left:${left.toFixed(1)}px;width:${b.toFixed(1)}px;height:${bh.toFixed(1)}px;border-radius:${r}px ${r}px 0 0;background-size:${pic.toFixed(0)}px auto;background-position:${-left.toFixed(1)}px ${(bh - h - 40).toFixed(1)}px` }),
-      bh > 0 && (few || i === at) && el('span', { class: `num${x.on ? ' on' : ''}`, style: `left:${Math.min(w - 18, Math.max(18, X(i))).toFixed(1)}px;bottom:${(bh + 3).toFixed(1)}px` }, x.text),
+      bh > 0 && (few || i === at) && el('span', { class: `num${x.on ? ' on' : ''}`, style: put(i) }, x.text),
       x.label && el('span', { class: `day${x.on ? ' on' : ''}`, style: `left:${X(i).toFixed(1)}px` }, x.label),
+      x.open && el('button', { class: 'hit bar', 'aria-label': x.name, style: `left:${(i * step).toFixed(1)}px;width:${step.toFixed(1)}px`, onclick: x.open })];
+  }).flat().filter(Boolean));
+  /* Many bars have one number. It follows the finger, and returns to the highest bar. */
+  const n = box.querySelector('.num'); if (!cls.includes('drag') || !n) return box;
+  const go = i => { n.style.cssText = put(i); n.textContent = items[i].text; };
+  for (const k of ['pointermove', 'pointerdown']) box.addEventListener(k, e => go(Math.min(items.length - 1, Math.max(0, Math.floor((e.clientX - box.getBoundingClientRect().left) / step))))); for (const k of ['pointerleave', 'pointercancel']) box.addEventListener(k, () => go(at));
+  return box;
+}
+/* From the coolest to the warmest of each day, with a line at the middle. items: { v: [low, middle, high], label, name, on, open } */
+function ranges(topic, items, w, h) {
+  const all = items.flatMap(x => x.v || []), lo = Math.min(...all), hi = Math.max(...all, lo + 2), step = w / items.length, b = Math.min(30, step - 14), Y = v => (hi - v) / (hi - lo) * h;
+  return el('div', { class: 'bars', style: `width:${w}px;height:${h}px` }, items.map((x, i) => {
+    const mid = (i + .5) * step, top = x.v && Math.min(Y(x.v[2]), Y(x.v[0]) - b), bh = x.v && Y(x.v[0]) - top;
+    return [x.v && el('i', { class: `col range mat ${topic}`, style: `--i:${i};--m:${Math.min(bh - 8, Math.max(8, Y(x.v[1]) - top)).toFixed(1)}px;left:${(mid - b / 2).toFixed(1)}px;top:${top.toFixed(1)}px;bottom:auto;width:${b}px;height:${bh.toFixed(1)}px;border-radius:${b / 2}px;background-size:${w}px auto;background-position:${(b / 2 - mid).toFixed(1)}px ${(-top - 40).toFixed(1)}px` }),
+      x.v && el('span', { class: `num${x.on ? ' on' : ''}`, style: `left:${mid.toFixed(1)}px;bottom:${(h - top + 3).toFixed(1)}px` }, num(x.v[1], 1)),
+      el('span', { class: `day${x.on ? ' on' : ''}`, style: `left:${mid.toFixed(1)}px` }, x.label),
       x.open && el('button', { class: 'hit bar', 'aria-label': x.name, style: `left:${(i * step).toFixed(1)}px;width:${step.toFixed(1)}px`, onclick: x.open })];
   }).flat().filter(Boolean));
 }
@@ -463,8 +513,8 @@ function spark(v) {
 /* Everything the screens need to know about one day. */
 function dayFacts() {
   const past = S.day, id = past || today(), i = past ? S.nights.findIndex(n => n.day === past) : S.nights.length ? 0 : -1, n = S.nights[i], day = S.days[id], now = Date.now() / 1000;
-  const hr = past ? S.pulse.get(past) || [] : S.hr.filter(([t]) => place.day(t) === id), v = hr.map(x => x[1]), last = S.hr.at(-1);
-  return { past, id, i, n, day, hr, v, last, range: v.length > 0 && `${num(Math.min(...v))} to ${num(Math.max(...v))}`, lastAt: last && (last[0] > now - 64800 ? `at ${clockText(last[0])}` : dateText(last[0])), late: n && n.day !== id };
+  const { hr, skin } = past ? S.pulse.get(past) || { hr: [], skin: [] } : { hr: S.hr.filter(([t]) => place.day(t) === id), skin: S.skin.filter(([t]) => place.day(t) === id) }, v = hr.map(x => x[1]), last = S.hr.at(-1), at = x => x && (x[0] > now - 64800 ? `at ${clockText(x[0])}` : dateText(x[0]));
+  return { past, id, i, n, day, hr, v, last, skin, warm: S.skin.at(-1), warmAt: at(S.skin.at(-1)), range: v.length > 0 && `${num(Math.min(...v))} to ${num(Math.max(...v))}`, lastAt: at(last), late: n && n.day !== id };
 }
 /* Number and note of each card. The page behind a card starts with the same number. */
 function facts(f, name) {
@@ -472,6 +522,7 @@ function facts(f, name) {
   if (name === 'Sleep') return n ? [span(long(n)), of || `${clockText(n.start, n.zone)} to ${clockText(n.end, n.zone)}`] : ['–', past ? 'no night stored' : 'after your first night'];
   if (name === 'Steps') return day ? [round(day.steps), `${day.active} active minutes`] : ['–', past ? 'nothing stored' : 'nothing yet today'];
   if (name === 'Variability') return n?.hrv != null ? [show('hrv', n.hrv), of || versus('hrv', i) + (versus('hrv', i).startsWith('usually') ? ' ms' : '') || 'last night'] : ['–', past ? 'no night stored' : 'after your first night'];
+  if (name === 'Temperature') return !past && f.warm ? [`${num(f.warm[1], 1)}°`, `last, ${f.warmAt}`] : day?.skin ? [`${num(day.skin[1], 1)}°`, 'typical while awake'] : n?.temp != null ? [`${num(n.temp, 1)}°`, of || 'asleep'] : ['–', past ? 'nothing stored' : 'nothing yet'];
   return n?.low != null ? [num(n.low), lowAt(n) ? `lowest, at ${clockText(lowAt(n), n.zone)}` : 'lowest'] : past ? v.length ? [num(median(v)), 'typical'] : ['–', 'nothing stored'] : last ? [num(last[1]), `last, ${f.lastAt}`] : ['–', 'nothing yet'];
 }
 function openCard(name, from) {
@@ -513,13 +564,13 @@ function sentence(f) {
 /* Nothing set up yet: the whole app can be opened, and this page says where to begin. */
 function welcome() {
   const can = DEMO || navigator.bluetooth, a = [(can ? btn : quiet)('Set up ring', () => open('Ring')), !DEMO && (can ? quiet : btn)('Open demo', () => openDemo())].filter(Boolean);
-  const promise = { Sleep: 'your nights, hour by hour', Pulse: 'all day, asleep and live', Steps: 'worked out from movement', Variability: 'how rested your heart is' };
+  const promise = { Sleep: 'your nights, hour by hour', Pulse: 'all day, asleep and live', Steps: 'worked out from movement', Variability: 'how rested your heart is', Temperature: 'your skin, day and night' };
   return plain('Today', [el('p', { class: 'name' }, 'Your ring'), lead(DEMO ? 'No ring yet. Set it up in three steps.' : 'No ring yet. Set it up, or look around with made-up data.'), el('div', { class: a.length > 1 ? 'two' : '' }, can ? a : a.reverse())],
     el('div', { class: 'wallet' }, Object.entries(TOPIC).map(([name, topic]) => el('div', { class: `card mat ${topic}` }, el('span', { class: 'chip' }, icon(name)), el('div', {}, el('b', {}, name), el('small', {}, promise[name]))))));
 }
 function todayScreen() {
   if (!S.cfg && !S.nights.length) return welcome();
-  if (S.card) return { Pulse: pulsePage, Steps: stepsPage, Variability: calmPage }[S.card]();
+  if (S.card) return { Pulse: pulsePage, Steps: stepsPage, Variability: calmPage, Temperature: warmPage }[S.card]();
   const f = dayFacts(), behind = S.cfg && (!S.cfg.last || place.day(S.cfg.last) <= f.id) && (f.late || (f.past && !f.n));
   return plain('Today', [dates(f.id, f.id > firstDay() && shift(f.id, -1), f.past && shift(f.id, 1), 'day'), sentence(f), behind && el('p', { class: 'lead small' }, 'Sync the ring to get the rest of it.')],
     [wallet(f), f.past ? quiet('Back to today', () => pick(null), { class: 'btn soft big wide', disabled: false }) : measure()]);
@@ -528,14 +579,27 @@ function todayScreen() {
 /* ---------- The pages behind the cards ---------- */
 const cardTop = f => dates(f.id, f.id > firstDay() && shift(f.id, -1), f.past && shift(f.id, 1), 'day');
 function pulsePage() {
-  const f = dayFacts(), { n, i, hr, v, last, past } = f, w = view().sheet, [big, note] = facts(f, 'Pulse'), byHour = new Map(); for (const [t, x] of hr) { const o = offset(place.at(t), t), k = Math.floor((t + o) / 3600) * 3600 - o; if (!byHour.has(k)) byHour.set(k, []); byHour.get(k).push(x); }
+  const f = dayFacts(), { n, i, hr, v, last, past } = f, w = view().sheet, [big, note] = facts(f, 'Pulse');
   const u = n && usual('low', i), d = u ? Math.round(n.low) - Math.round(u) : 0;
   return cover('Pulse', 'pulse', { top: cardTop(f), big, close: true, under: [note === 'typical' ? 'typical pulse of the day' : `${note[0].toUpperCase()}${note.slice(1)}`, f.late && `night to ${dayText(n.day)}`] },
     el('h2', { class: 'claim' }, u ? Math.abs(d) <= KEYS.low[3] ? 'Your pulse came down as far as it usually does.' : `Your lowest pulse was ${Math.abs(d)} ${d > 0 ? 'above' : 'below'} your usual ${num(u)}.` : v.length ? `Your pulse ran from ${f.range} during the day.` : last && !past ? 'Wear the ring to see your pulse through the day.' : 'No pulse was stored for this day.'),
     n && nightLine(n, w), hr.length > 5 && el('section', { class: 'panel' }, el('h2', {}, 'Pulse through the day'), heartLine({ hr, start: hr[0][0], end: hr.at(-1)[0] }, w - 20, `Pulse through the day, ${f.range}`)),
     list(v.length > 0 && row('Typical pulse', num(median(v)), `${past ? 'this day' : 'today'}, ${f.range}`), !past && last && row('Latest pulse', num(last[1]), f.lastAt), n?.avg != null && row(KEYS.avg[0], num(n.avg), `at night, ${versus('avg', i) || 'nothing to compare yet'}`)),
     !past && measure('btn big wide'),
-    byHour.size > 0 && fold('Heart rate by hour', el('table', {}, el('thead', {}, el('tr', {}, ['Hour', 'Lowest', 'Typical', 'Highest'].map(t => el('th', { scope: 'col' }, t)))), el('tbody', {}, [...byHour].reverse().map(([k, x]) => el('tr', {}, el('td', {}, clockText(k)), [Math.min(...x), median(x), Math.max(...x)].map(y => el('td', {}, num(y)))))))));
+    byHour('Heart rate by hour', hr));
+}
+const warmDay = id => { const v = Object.entries(S.days).filter(([d, x]) => x.skin && d < id && d >= shift(id, -14)).map(([, x]) => x.skin[1]); return v.length >= 3 ? median(v) : null; };
+function warmPage() {
+  const f = dayFacts(), { n, i, id, day, skin, warm, past } = f, w = view().sheet, [big, note] = facts(f, 'Temperature'), mine = day?.skin, u = warmDay(id), d = mine && u ? mine[1] - u : 0, c = v => `${num(v, 1)} °C`;
+  const words = !mine ? skin.length ? 'A few more hours awake, then this day can be compared.' : past ? 'No skin temperature was stored for this day.' : 'Wear the ring, then sync to see your skin temperature today.' : u === null ? 'Your usual shows here after three days.' : Math.abs(d) <= .6 ? `Your skin ${past ? 'was' : 'is'} about as warm as it usually is by day.` : d > 0 ? `Your skin ${past ? 'was' : 'is'} ${num(d, 1)} °C warmer than usual by day.` : `Your skin ${past ? 'was' : 'is'} ${num(-d, 1)} °C cooler than usual by day. Cold air often does that.`;
+  const items = week(id, x => [S.days[x]?.skin, S.days[x]?.skin ? `${c(S.days[x].skin[1])}, ${num(S.days[x].skin[0], 1)} to ${num(S.days[x].skin[2], 1)}` : '']);
+  return cover('Temperature', 'warm', { top: cardTop(f), big, close: true, under: [big === '–' ? note : `Skin, ${note.replace('last, ', 'measured ')}`] }, el('h2', { class: 'claim' }, words),
+    skin.length > 2 && el('section', { class: 'panel' }, el('h2', {}, 'Skin through the day'), heartLine({ hr: skin, start: skin[0][0], end: skin.at(-1)[0], rest: past ? 'high' : 'last', least: 2, color: '#8f2f41', text: c }, w - 20, `Skin temperature through the day, ${num(Math.min(...skin.map(x => x[1])), 1)} to ${num(Math.max(...skin.map(x => x[1])), 1)} °C`)),
+    items.some(x => x.v) && chart('While awake', 'seven days, °C', ranges('warm', items, w, 150)),
+    list(!past && warm && row('Latest', c(warm[1]), f.warmAt), mine && row('Awake', c(mine[1]), `mostly ${num(mine[0], 1)} to ${num(mine[2], 1)}${u ? `, usually ${num(u, 1)}` : ''}`), n?.temp != null && row('Asleep', show('temp', n.temp), f.late ? `night to ${dayText(n.day)}` : versus('temp', i))),
+    !past && S.cfg && btn('Sync for the newest', doSync, { class: 'btn big wide' }),
+    byHour('Temperature by hour', skin, 1),
+    el('p', { class: 'small' }, 'The ring measures the skin of your finger by itself, all day. That is not your body temperature: cold air or washing your hands moves it by several degrees. It is steadiest at night, so compare nights to spot a fever.'));
 }
 /* The seven days that end on the day shown. */
 const week = (id, of, name) => Array.from({ length: 7 }, (_, i) => { const day = shift(id, i - 6), [v, text] = of(day); return { v, text, label: when(day, { weekday: 'short' }), on: i === 6, name: `${dayName(day)}, ${text || 'no data'}`, open: v ? () => pick(day) : null }; });
@@ -546,7 +610,9 @@ function stepsPage() {
   const best = Object.entries(S.days).filter(([d]) => d <= id && d >= shift(id, -29)).sort((a, b) => b[1].steps - a[1].steps)[0], items = week(id, x => [S.days[x]?.steps, S.days[x] ? short(S.days[x].steps) : '']);
   return cover('Steps', 'steps', { top: cardTop(f), big, close: true, under: [day ? `steps, about${past ? '' : ', so far'}` : note, day && note] }, el('h2', { class: 'claim' }, words),
     items.some(x => x.v) && chart('Steps', 'seven days', bars('steps', items, w, 150)),
-    list(day && row('Active', `${day.active} min`, 'a brisk walk or more'), u && row('Usual day', round(u), 'middle of the last two weeks'), best && row('Best day', round(best[1].steps), `${dayText(best[0])}, last 30 days`)),
+    day?.hours?.some(x => x) && chart('Through the day', 'steps by hour', bars('steps', day.hours.map((v, h) => ({ v, text: `${v < 25 ? 'no steps' : round(v)} at ${h}:00`, label: h % 6 === 0 && `${h}:00` })), w, 120, 'drag')),
+    list(day && row('Active', `${day.active} min`, 'a brisk walk or more'), day?.light != null && row('Light', span(day.light * 60), 'chores and easy walking'), u && row('Usual day', round(u), 'middle of the last two weeks'), best && row('Best day', round(best[1].steps), `${dayText(best[0])}, last 30 days`)),
+    day?.hours?.some(x => x) && fold('Steps by hour', table(['Hour', 'Steps'], day.hours.flatMap((v, h) => v >= 25 ? [[`${String(h).padStart(2, '0')}:00`, round(v)]] : []))),
     el('p', { class: 'small' }, 'The ring sends how much you move, not steps. The app turns that into a walking pace, so cycling or housework can count wrongly.'));
 }
 function calmPage() {
@@ -554,8 +620,8 @@ function calmPage() {
   const words = n?.hrv == null ? past ? 'No sleep was stored for this day.' : 'Wear the ring to bed, then sync in the morning.' : !u ? 'Your usual shows here after a few nights.' : Math.abs(d) <= KEYS.hrv[3] ? 'Right where it usually is for you.' : d > 0 ? 'Higher than usual, often a sign of good rest.' : 'Lower than usual. Strain, alcohol or a cold can do that.';
   const items = week(n?.day || id, x => [night(x), night(x) == null ? '' : num(night(x))]);
   return cover('Variability', 'calm', { top: cardTop(f), big, close: true, under: [n?.hrv != null && 'heart rate variability asleep', n && (f.late ? `night to ${dayText(n.day)}` : u && `usually ${num(u)} ms`)] }, el('h2', { class: 'claim' }, words),
-    items.some(x => x.v) && chart('Variability', 'seven nights, ms', bars('calm', items, w, 150)),
-    n && list(['breath', 'temp', 'spo2'].map(k => row(KEYS[k][0], show(k, n[k]), versus(k, i)))),
+    n && nightCurve(n, 'hrv', w, 'Variability through the night'), items.some(x => x.v) && chart('Variability', 'seven nights, ms', bars('calm', items, w, 150)),
+    n && nightRows(n, i, w, ['breath', 'temp', 'spo2']),
     el('p', { class: 'small' }, 'Variability is how uneven the time between heartbeats is. Compare it only with your own usual. Oxygen is an estimate. This is not a medical device.'));
 }
 
@@ -568,7 +634,7 @@ function sleepScreen() {
   const w = view().sheet, s = asleep(n), v = (n.hr || []).map(x => x[1]);
   return cover('Sleep', 'sleep', { top, big: span(long(n)), under: [`In bed, ${clockText(n.start, n.zone)} to ${clockText(n.end, n.zone)}${away(n) ? `, ${zoneName(n.zone, n.end)} time` : ''}`, s && `Asleep about ${span(s)}`] },
     el('h2', { class: 'claim' }, sleepWords(n)), stagesBox(n, w), nightLine(n, w),
-    list(row(KEYS.avg[0], show('avg', n.avg), [versus('avg', i), v.length && `${num(Math.min(...v))} to ${num(Math.max(...v))}`].filter(Boolean).join(', ')), ['hrv', 'breath', 'temp', 'spo2'].map(k => row(KEYS[k][0], show(k, n[k]), versus(k, i)))), !DEMO && zoneRow(n),
+    list(row(KEYS.avg[0], show('avg', n.avg), [versus('avg', i), v.length && `${num(Math.min(...v))} to ${num(Math.max(...v))}`].filter(Boolean).join(', '))), nightRows(n, i, w, ['hrv', 'breath', 'temp', 'spo2', 'moves']), !DEMO && zoneRow(n),
     el('p', { class: 'small' }, `${n.source === 'estimate' ? 'The ring sent no bedtime, so it is estimated from sleep readings. ' : ''}${n.spent ? 'Stages are worked out from every heartbeat, your movement and skin temperature. They are an estimate, not a sleep lab. ' : n.stages ? 'The ring sent too little of this night for the full sleep model, so these stages are a rough guess from pulse, its variability and movement. ' : ''}Oxygen is an estimate. This is not a medical device.`));
 }
 
@@ -611,7 +677,8 @@ function trendsScreen() {
   const walks = whole.length > 0 && bars('steps', g.map((x, i) => ({ v: stepsOf(x), text: short(stepsOf(x) || 0), label: label(x, i), on: i === last })), w, 140);
   const trend = (name, of, text, tip) => { const v = g.map(of).map(x => x ?? null), k = v.filter(x => x !== null); if (k.length < 2) return null; return el('div', { class: 'item trend' }, el('dt', {}, name, el('small', {}, tip || (k.length > 3 ? `usually ${text(median(k.slice(0, -1))).replace(/ .*/, '')}` : ''))), el('dd', {}, spark(v)), el('dd', { class: 'val' }, text(k.at(-1)))); };
   const of = k => x => mean(x.nights.map(n => n[k]).filter(v => v != null)), noonText = m => { const t = (Math.round(m) + 720) % 1440; return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`; };
-  const rows = [...['low', 'hrv', 'breath', 'temp', 'spo2'].map(k => trend(KEYS[k][0], of(k), v => show(k, v))), trend('Asleep', x => mean(x.nights.map(asleep).filter(v => v !== null)), span, 'estimate'), trend('To bed', x => mean(x.nights.map(n => noon(n.start, n.zone))), noonText)].filter(Boolean);
+  const awake = x => year ? mean(Object.entries(S.days).filter(([k, y]) => k.startsWith(x.month) && y.skin).map(([, y]) => y.skin[1])) : S.days[x.day]?.skin?.[1];
+  const rows = [...['low', 'hrv', 'breath', 'spo2', 'temp'].map(k => trend(k === 'temp' ? 'Skin asleep' : KEYS[k][0], of(k), v => show(k, v))), trend('Skin awake', awake, v => show('temp', v)), trend('Asleep', x => mean(x.nights.map(asleep).filter(v => v !== null)), span, 'estimate'), trend('To bed', x => mean(x.nights.map(n => noon(n.start, n.zone))), noonText)].filter(Boolean);
   const text = all.length ? ['Your nights are about ', mark('Sleep', span(mean(all.map(long)))), ' long', ...(whole.length ? [' and you walk about ', mark('Steps', round(mean(whole))), ' steps a day.'] : ['.'])] : [`No nights were stored in this ${S.period.toLowerCase()}.`];
   return plain('Trends', [arrows('period', g[0].day > oldest && move(1), S.back > 0 && move(-1), el('div', { class: 'when' }, el('span', { id: 'range' }, range))),
     el('div', { class: 'seg', role: 'group', 'aria-label': 'Period' }, ['Week', 'Month', 'Year'].map(p => el('button', { 'aria-pressed': String(p === S.period), onclick: () => { S.period = p; S.back = 0; render('new'); } }, p === S.period && el('i', {}), p))), lead(...text)],
@@ -642,16 +709,19 @@ function setupScreen() {
 }
 function ringScreen() {
   if (!S.cfg) return setupScreen();
-  const c = S.cfg, b = c.battery, names = { [F.DAY_HR]: ['Heart rate', 'during the day'], [F.SPO2]: ['Blood oxygen', 'at night'], [F.REST_HR]: ['Resting heart rate', 'at night'], ...(S.modes[F.STEPS] != null && { [F.STEPS]: ['Walking', 'how you walk, for a better step count'] }) }, last = S.hr.at(-1);
+  const c = S.cfg, b = c.battery, names = { [F.DAY_HR]: ['Heart rate', 'during the day'], [F.SPO2]: ['Blood oxygen', 'at night'], [F.REST_HR]: ['Resting heart rate', 'at night'], ...(S.modes[F.STEPS] != null && { [F.STEPS]: ['Walking', 'how you walk, for a better step count'] }) }, last = S.hr.at(-1), warm = S.skin.at(-1), now = Date.now() / 1000, power = S.power, life = power.length > 1 && outlook(power, now), lately = power.filter(x => x[0] > now - 7 * 86400);
+  const days = x => x < 1 ? 'less than a day' : `about ${Math.round(x)} day${Math.round(x) === 1 ? '' : 's'}`, seen = (name, x, text) => x && el('div', { class: 'item' }, el('span', { class: 't' }, name, el('small', {}, x[0] > now - 64800 ? `measured at ${clockText(x[0])}` : dateText(x[0]))), el('span', { class: 'val' }, text));
   const flip = (f, [name, note]) => el('label', { class: 'item sw' }, el('span', { class: 't' }, name, el('small', {}, note)), el('input', { type: 'checkbox', role: 'switch', checked: !!S.modes[f], disabled: S.modes[f] == null || !!S.busy, onchange: e => { const on = e.target.checked; run('Changing the sensor', async () => { const r = await S.ring.setMode(+f, on ? 1 : 0); S.modes[f] = await S.ring.mode(+f); if (r) throw new Error(`The ring refused the change (status ${r}).`); return `${name}: ${on ? 'on' : 'off'}.`; }); } }));
   const fresh = c.last && place.day(c.last) === today(), charge = b == null ? '' : b < 25 ? 'Charge it soon. ' : b >= 60 && fresh ? 'Charged, and up to date' : '';
   return plain('Ring', [el('p', { class: 'name' }, 'Your ring'),
     lead(charge.endsWith('date') ? `${charge} since ${clockText(c.last)}.` : `${charge}${!c.last ? 'Not synced yet.' : fresh ? `Up to date since ${clockText(c.last)}.` : `Last synced on ${when(place.day(c.last), { weekday: 'long', day: 'numeric', month: 'long' })}.`}`),
-    b != null && el('div', { class: `battery wide${b < 40 ? ' low' : ''}`, style: `--p:${b}%` }, el('div', { class: 'mat pulse', style: `width:${b}%` }), el('span', {}, 'Battery'), el('b', { class: 'serif' }, `${b}%`)),
+    b != null && el('div', { class: `battery wide${b < 40 ? ' low' : ''}`, style: `--p:${b}%` }, el('div', { class: 'mat pulse', style: `width:${b}%` }), el('span', {}, life ? `Battery, ${days(life.left)} left` : 'Battery'), el('b', { class: 'serif' }, `${b}%`)),
     btn(S.ring ? 'Sync now' : 'Connect and sync', doSync, { class: 'btn big wide' }), measure()],
   [DEMO && demoBox(),
+    life && lately.length > 5 && lately.at(-1)[0] - lately[0][0] > 86400 && el('section', { class: 'group' }, el('div', { class: 'panel', style: 'margin-bottom:8px' }, el('h2', {}, 'Battery, seven days'), heartLine({ hr: lately, start: lately[0][0], end: lately.at(-1)[0], rest: 'last', least: 50, even: false, week: true, text: v => `${v}%` }, view().col - 20, `Battery over the last seven days, now ${lately.at(-1)[1]}%`)),
+      list(row('Uses in a day', `${num(life.perDay)}%`, `a full charge lasts ${days(100 / life.perDay)}`), life.charged && row('Last charged', `to ${life.charged.to}%`, dateText(life.charged.t)))),
     el('section', { class: 'group' }, el('h2', {}, 'Sensors'), S.ring ? Object.entries(names).map(([f, n]) => flip(f, n)) : el('p', { class: 'small' }, 'Connect to change which sensors run.')),
-    el('section', { class: 'group' }, el('h2', {}, 'Your data'), last && el('div', { class: 'item' }, el('span', { class: 't' }, 'Last pulse', el('small', {}, last[0] > Date.now() / 1000 - 64800 ? `measured at ${clockText(last[0])}` : dateText(last[0]))), el('span', { class: 'val' }, num(last[1]))),
+    el('section', { class: 'group' }, el('h2', {}, 'Your data'), seen('Last pulse', last, last && num(last[1])), seen('Last skin temperature', warm, warm && `${num(warm[1], 1)} °C`),
       act('Export data', 'kept only on this device, so save a copy now and then', 'Save', exportAll), importRow(), act('Save key file', 'the only way back into the ring without a reset', 'Save', () => save(KEY_FILE, c.key + '\n')), installRow(), act('Delete everything', 'key and data, from this browser only', 'Delete', wipe), logBox()),
     !DEMO && demoBox(), legal()]);
 }
@@ -681,7 +751,7 @@ function render(how = '') {
 }
 
 /* ---------- Start ---------- */
-const ANALYSIS = 4; /* Raise this when analyse() changes: stored nights are then worked out again from the raw records. */
+const ANALYSIS = 5; /* Raise this when analyse() changes: stored nights are then worked out again from the raw records. */
 let seenW = 0, seenH = 0, later;
 addEventListener('resize', () => { clearTimeout(later); later = setTimeout(() => { const { W, H } = view(); if (W === seenW && Math.abs(H - seenH) < 130) return; seenW = W; seenH = H; if (!S.live) render(); }, 200); });
 /* Back closes the live pulse, or the page behind a card. */

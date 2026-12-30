@@ -124,6 +124,8 @@ function decode(tag, b) {
       const c = []; for (let i = 0; i < b.length; i += 2) c.push(i16(b, i) / 100);
       return c.every(x => x >= -40 && x <= 85) ? { temps: c } : null;
     }
+    /* The ring's own notes. Only one kind is understood for certain: the battery level, written down when it changes. */
+    case 0x61: return b.length >= 4 && b[0] === 0x24 && b[1] <= 100 && u16(b, 2) > 2500 && u16(b, 2) < 5000 ? { battery: b[1] } : null;
     case 0x5d: {
       if (!b.length || b.length % 2) return null;
       const s = []; for (let i = 0; i < b.length; i += 2) s.push({ hr: b[i], hrv: b[i + 1] });
@@ -452,13 +454,38 @@ function stepsPerMinute(met) {
   return PACE.at(-1)[1];
 }
 
+/* Several readings of one kind as one middle value per five minutes. */
+function slots(series) {
+  const m = new Map(); for (const [t, v] of series) { const k = Math.floor(t / 300) * 300; if (!m.has(k)) m.set(k, []); m.get(k).push(v); }
+  return [...m].map(([t, v]) => [t + 150, median(v)]).sort((a, b) => a[0] - b[0]);
+}
+/* The ring notes its temperature all the time, also on a table or a charger. It was on a finger if it felt a pulse around
+   the same time. On days without any daytime pulse (that sensor can be off) only the warmth itself can tell. */
+function worn(warm, hr, pulseDays, place) {
+  const near = (t, s) => { let lo = 0, hi = hr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (hr[m][0] < t) lo = m + 1; else hi = m; } return Math.min(Math.abs((hr[lo]?.[0] ?? Infinity) - t), Math.abs((hr[lo - 1]?.[0] ?? -Infinity) - t)) <= s; };
+  return warm.filter(([t, v]) => v >= 20 && v <= 42 && (near(t, 1200) || (v >= 28 && (near(t, 5400) || !pulseDays.has(place.day(t))))));
+}
+/* How long the battery lasts, from how it went down between charges. power is a list of [time, percent]. */
+function outlook(power, now) {
+  const runs = []; let r = null;
+  for (const [t, p] of power) {
+    if (!r || p > r.low + 2) runs.push(r = { from: t, top: p, low: p, end: t }); else if (p >= r.top) { r.top = r.low = p; r.from = t; } else r.low = Math.min(r.low, p);
+    r.end = t;
+  }
+  const good = runs.filter(x => x.end - x.from >= 43200 && x.top - x.low >= 5), days = good.reduce((s, x) => s + x.end - x.from, 0) / 86400; if (!days) return null;
+  const perDay = good.reduce((s, x) => s + x.top - x.low, 0) / days, [t, p] = power.at(-1);
+  return { perDay, left: Math.max(0, p / perDay - (now - t) / 86400), charged: runs.length > 1 && r.top > 40 ? { t: r.from, to: r.top } : null };
+}
+
 function analyse(events, clock, place = makePlace()) {
-  const raw = [], beats = [], hrv = [], breath = [], temp = [], spo2 = [], met = [], moves = [], beds = [], sleepTimes = [];
+  const power = [], warm = [], pulseDays = new Set(), raw = [], beats = [], hrv = [], breath = [], temp = [], spo2 = [], met = [], moves = [], beds = [], sleepTimes = [];
   for (const e of events) {
     const d = decode(e.tag, e.b); if (!d) continue;
     const t = clock(e.ds); if (t === null) continue;
     if (e.tag === 0x60 || e.tag === 0x72 || e.tag === 0x75) raw.push({ ds: e.ds, t, d });
-    if (e.tag === 0x80) for (const i of d.ibi) beats.push([t, 60000 / i]);
+    if (e.tag === 0x80) { for (const i of d.ibi) beats.push([t, 60000 / i]); if (d.ibi.length) pulseDays.add(place.day(t)); }
+    else if (e.tag === 0x46) warm.push([t, median(d.temps)]);
+    else if (e.tag === 0x61) power.push([Math.round(t), d.battery]);
     else if (e.tag === 0x60) { if (d.ibi.length >= 3) beats.push([t, 60000 / median(d.ibi)]); }
     else if (e.tag === 0x5d) d.five.forEach((s, i) => { if (s.hrv) hrv.push([t + i * 300, s.hrv]); if (s.hr >= 30) beats.push([t + i * 300, s.hr]); });
     else if (e.tag === 0x6a) { sleepTimes.push(t); moves.push([t, d.moves]); if (d.breath >= 5 && d.breath <= 40) breath.push([t, d.breath]); if (d.hr >= 30) beats.push([t, d.hr]); }
@@ -468,10 +495,8 @@ function analyse(events, clock, place = makePlace()) {
     else if (e.tag === 0x76 && d.end > d.start) beds.push({ start: clock(d.start), end: clock(d.end), source: 'ring' });
   }
   const byTime = (a, b) => a[0] - b[0];
-  for (const s of [beats, hrv, breath, temp, spo2, met, moves]) s.sort(byTime);
-  const slots = new Map();
-  for (const [t, v] of beats) { const k = Math.floor(t / 300) * 300; if (!slots.has(k)) slots.set(k, []); slots.get(k).push(v); }
-  const hr = [...slots].map(([t, v]) => [t + 150, median(v)]).sort(byTime);
+  for (const s of [beats, hrv, breath, temp, spo2, met, moves, power]) s.sort(byTime);
+  const hr = slots(beats), skin = worn(slots(warm), hr, pulseDays, place);
 
   /* If the ring reported no bedtime, use a long run of its sleep samples. */
   sleepTimes.sort((a, b) => a - b);
@@ -485,16 +510,24 @@ function analyse(events, clock, place = makePlace()) {
     const zone = place.night(b.start, b.end), id = dayId(b.end, zone), old = nights.get(id);
     if (old && old.end - old.start >= len) continue;
     const part = s => s.filter(([t]) => t >= b.start && t <= b.end), within = s => part(s).map(x => x[1]);
-    const h = within(hr);
-    nights.set(id, { day: id, zone, start: b.start, end: b.end, source: b.source, low: h.length ? Math.min(...h) : null, avg: mean(h), hrv: mean(within(hrv)), breath: median(within(breath)), temp: median(within(temp)), spo2: median(within(spo2)),
+    const h = within(hr), m = within(moves);
+    /* What the night's curves are drawn from: one value per five minutes, null where the ring sent none. */
+    const steps = Math.floor(len / 300), lines = {};
+    for (const [k, s, f, z] of [['hrv', hrv, median, 1], ['breath', breath, median, 10], ['temp', temp, median, 100], ['spo2', spo2, median, 10], ['moves', moves, mean, 10]]) {
+      const a = Array.from({ length: steps }, () => []); for (const [t, v] of part(s)) a[Math.floor((t - b.start) / 300)]?.push(v);
+      if (a.some(x => x.length)) lines[k] = a.map(x => x.length ? Math.round(f(x) * z) / z : null);
+    }
+    nights.set(id, { day: id, zone, start: b.start, end: b.end, source: b.source, low: h.length ? Math.min(...h) : null, avg: mean(h), hrv: mean(within(hrv)), breath: median(within(breath)), temp: median(within(temp)), spo2: median(within(spo2)), moves: m.length ? mean(m) : null, lines,
       hr: part(hr).map(([t, v]) => [Math.round(t), Math.round(v * 10) / 10]), stages: estimateStages(b, part(beats), part(hrv), part(moves)) });
   }
 
   /* One level per minute: the ring can report the same minute twice. */
   const days = new Map(), minutes = new Map(met.map(([t, m]) => [Math.floor(t / 60), m]));
-  for (const [k, m] of minutes) { const id = place.day(k * 60); if (!days.has(id)) days.set(id, { steps: 0, active: 0 }); const d = days.get(id); d.steps += stepsPerMinute(m); if (m >= 3) d.active++; }
-  for (const d of days.values()) d.steps = Math.round(d.steps);
-  return { hr, hrv, met, days, raw, nights: [...nights.values()].sort((a, b) => b.end - a.end) };
+  for (const [k, m] of minutes) { const id = place.day(k * 60); if (!days.has(id)) days.set(id, { steps: 0, active: 0, light: 0, hours: Array(24).fill(0) }); const d = days.get(id), s = stepsPerMinute(m); d.steps += s; d.hours[+local(k * 60, place.at(k * 60)).slice(11, 13)] += s; if (m >= 3) d.active++; else if (m >= 1.5) d.light++; }
+  /* Skin while awake: how warm it was mostly, and the middle. The very lowest and highest are left out, a ring just put on is still cold. */
+  const awake = new Map(); for (const [t, v] of skin) if (![...nights.values()].some(n => t >= n.start && t <= n.end)) { const id = place.day(t); if (!awake.has(id)) awake.set(id, []); awake.get(id).push(v); }
+  for (const [id, d] of days) { d.steps = Math.round(d.steps); d.hours = d.hours.map(Math.round); const v = awake.get(id)?.sort((a, b) => a - b); if (v?.length > 5) d.skin = [.1, .5, .9].map(q => Math.round(v[Math.round(q * (v.length - 1))] * 100) / 100); }
+  return { hr, skin, power, hrv, met, days, raw, nights: [...nights.values()].sort((a, b) => b.end - a.end) };
 }
 
 /* ---------- Export file ---------- */

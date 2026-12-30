@@ -14,7 +14,7 @@ Use an Oura Ring 4 without the Oura app, account or subscription. Own app, maxim
 | One self-contained `index.html`, no libraries | One file to upload. A strict CSP can block all network access. |
 | Protocol ported from open_oura (MIT) | It is documented and tested. Not written from guesses. |
 | Own app, not a fork of OpenRing | Full control of UI and data. Do not copy `codeman27/open-ring`: no licence found. |
-| Canyon design: one sentence about the day on cream, then four flowing metallic cards, each opening its own page | Chosen by the owner from 64 designs (number 62). Plum is sleep, terracotta pulse, gold steps, green variability, everywhere. No dials, no toy look. The sentence only says what the data shows. |
+| Canyon design: one sentence about the day on cream, then five flowing metallic cards, each opening its own page | Chosen by the owner from 64 designs (number 62). Plum is sleep, terracotta pulse, gold steps, green variability, rose temperature, everywhere. No dials, no toy look. The sentence only says what the data shows. |
 | No reset or firmware commands in the code | A bug must not be able to erase or break the ring. |
 
 Target devices: Galaxy Tab S5e (Android 11) and an Android phone. Safari and Chrome on iPhone can only show the demo. The Bluefy browser (App Store) has Web Bluetooth and lists the ring, but no connection has worked yet; it needs the ring's existing key.
@@ -26,7 +26,7 @@ Possible later step: Angular + Capacitor APK, if background sync is needed. `src
 |---|---|
 | `src/core.js` | Packets, login, history sync, decoding, nights, stages, steps, export file format. No DOM. |
 | `src/sim.js` | Simulated ring that speaks the same bytes, and the demo scenarios (`SCENES`). Used by demo and tests. |
-| `src/sleep.webp`, `pulse.webp`, `steps.webp`, `calm.webp` | The four materials, 1560×2000, embedded in the page. Covers, cards and chart bars are all cut from them. Keep them at least this large: at half the size they looked blocky on phones and tablets. |
+| `src/sleep.webp`, `pulse.webp`, `steps.webp`, `calm.webp`, `warm.webp` | The five materials, 1560×2000, embedded in the page. Covers, cards and chart bars are all cut from them. Keep them at least this large: at half the size they looked blocky on phones and tablets. |
 | `src/motion.js` | All movement. `Flow` makes the materials move like liquid metal on the graphics chip (WebGL2); the rest are springs, rolling digits and arriving words. |
 | `src/sleep.wasm` | The sleep model, open_oura's own program built from `third_party/sleep` (how to rebuild: its README). Packed into the page, which runs it in a worker, offline. |
 | `src/app.js` | IndexedDB, Bluetooth link, screens, import and export. |
@@ -50,6 +50,9 @@ Possible later step: Angular + Capacitor APK, if background sync is needed. `src
 
 - IndexedDB `ring`, version 1: `meta` (key, bookmark, `pids`, `days`, `analysis`), `events` (raw bytes, never deleted), `anchors`, `nights`. The demo uses `ring-demo`, wiped on each load; it never opens `ring`.
 - Raw bytes are kept, so new decoders work on old data without syncing again. Raise `ANALYSIS` in `src/app.js` when `analyse()` changes: stored nights are then worked out again on the next start.
+- Skin temperature (`0x46`) comes all day, also from a table or a charger. `worn()` keeps it only near a measured pulse, or by its warmth on days without a daytime pulse. It is finger skin, never call it body temperature, and it cannot be asked for: only a sync brings the newest reading.
+- The battery's course is the ring's own note `0x61` starting with `0x24`, plus the level read at each sync (`meta.power`, last 3000). `outlook()` works out the days left. The other `0x61` notes are not understood and not shown.
+- Each night stores `lines`, its curves in steps of five minutes; each day stores `hours`, its steps by hour.
 - `pid` is one ring set-up or one imported stretch. `pids` lists all of them; the screens merge them.
 - `S.day` is the day shown on Today and Sleep, null for the newest. Pulse for a past day is worked out from the raw records when it is opened (`pulseOf()`), so it also works on days without a night.
 - **Times are shown on the clock of the place where they happened**, never converted to where the device is now. `meta.zones` is a log of where the device was (`{ t, zone }`, written at each sync and each time the app comes to the front; `you` marks a zone set by hand for one night). `makePlace()` reads it: a moment takes the last zone before it, a night takes the next one only when the app was opened there within three hours of waking. Each night stores its `zone`, and its `day` follows from it.

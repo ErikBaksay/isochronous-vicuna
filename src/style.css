@@ -1,14 +1,16 @@
 @font-face{font-family:"Young Serif";src:url(data:font/woff2;base64,FONT:young-serif) format("woff2")}
 @font-face{font-family:Gantari;src:url(data:font/woff2;base64,FONT:gantari) format("woff2");font-weight:400 700}
 :root{--bg:#fdf4e8;--ink:#3a1408;--dim:#7a4a32;--ln:#ecd9c2;--soft:#f6e6d2;--acc:#a53a17;--bad:#8c1420;--pad:24px;--rail:0px;--bar:76px;color-scheme:light}
-/* The four materials. Each is one picture, embedded once and cut into cards, headers and bars. */
+/* The five materials. Each is one picture, embedded once and cut into cards, headers and bars. */
 .sleep{--on:#fff;--s:28 10 31;--hi:#5a2140;--hib:#f5dde2;--chip:.2}.pulse{--on:#fff;--s:67 18 6;--hi:#9c3512;--hib:#fcdcc8;--chip:.2}
 .steps{--on:#331a00;--s:240 189 102;--hi:#744200;--hib:#fce5b8;--chip:.45}.calm{--on:#fff;--s:18 33 31;--hi:#24453e;--hib:#d9e5d6;--chip:.2}
+.warm{--on:#fff;--s:72 20 34;--hi:#8f2f41;--hib:#fbdcd8;--chip:.2}
 .mat{color:var(--on);background-size:cover;background-color:rgb(var(--s))}
 .mat.sleep{background-image:url(data:image/webp;base64,PIC:sleep)}
 .mat.pulse{background-image:url(data:image/webp;base64,PIC:pulse)}
 .mat.steps{background-image:url(data:image/webp;base64,PIC:steps)}
 .mat.calm{background-image:url(data:image/webp;base64,PIC:calm)}
+.mat.warm{background-image:url(data:image/webp;base64,PIC:warm)}
 
 *{box-sizing:border-box}[hidden]{display:none!important}
 html{background:var(--bg);-webkit-text-size-adjust:100%}
@@ -44,7 +46,7 @@ h1.say.long{--say:28px}.keep{white-space:nowrap}
 .when button,.when span{position:relative;display:flex;align-items:center;gap:6px;min-height:44px;padding:0 4px;border:0;background:none;font-weight:600;white-space:nowrap}
 
 /* The wallet */
-.wallet{--step:86px;--card:140px;margin-inline:-12px;display:flex;flex-direction:column}
+.wallet{--step:78px;--card:140px;margin-inline:-12px;display:flex;flex-direction:column}
 .card{position:relative;display:flex;align-items:flex-start;gap:12px;width:100%;height:var(--card);margin:0;padding:calc((var(--step) - 46px)/2) 20px 0 16px;border:0;border-radius:32px;text-align:left;background-position:50% 12%;isolation:isolate;overflow:hidden;box-shadow:0 -8px 24px rgb(20 5 0/.13);transition:transform .5s var(--spring)}
 .card+.card{margin-top:calc(var(--step) - var(--card))}.card:last-child{height:calc(var(--step) + 16px)}
 .card::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:linear-gradient(90deg,rgb(var(--s)/.9),rgb(var(--s)/.74) 42%,rgb(var(--s)/.1) 62%,rgb(var(--s)/.55) 78%,rgb(var(--s)/.86));box-shadow:inset 0 0 0 1px rgb(255 255 255/.18),inset 0 1.5px 1px rgb(255 255 255/.3)}
@@ -80,6 +82,11 @@ button.item{width:100%;text-align:left;background:none;border-width:1px 0 0;bord
 .bars{position:relative;margin:26px 0 28px}.bars>*{position:absolute}.head+.bars{margin-top:30px}
 .col{bottom:0}.bars .hit{top:-22px;bottom:-28px;border:0;background:none;padding:0}
 .num,.day{transform:translateX(-50%);font-size:13px;color:var(--dim);white-space:nowrap}.day{top:calc(100% + 6px);font-size:14px}.bars .on{color:var(--ink);font-weight:700}
+.bars.drag{touch-action:pan-y;cursor:crosshair}.bars.drag .num{color:var(--ink);font-weight:700}
+.col.range::after{content:"";position:absolute;left:18%;right:18%;top:var(--m);height:3px;margin-top:-1.5px;border-radius:2px;background:#fff}
+.sheet .bars{margin-bottom:42px}.sheet>dl+.rows{margin-top:0}dl+.rows>:first-child{border-top:1px solid var(--ln)!important}
+.rows>details{border-color:var(--ln)}.rows>:first-child{border-top:0}.rows summary{gap:12px;min-height:64px;padding:10px 0}.rows summary .t{flex:1;min-width:0}.rows summary small{display:block;font-size:14px;font-weight:500;color:var(--dim)}.rows summary .val{text-align:right}.rows summary::after{margin-left:2px;border-color:var(--dim);border-width:0 2px 2px 0}.rows .spark{width:72px;height:25px}.rows .panel{margin-bottom:14px}
+.open .draw{stroke-dasharray:1 1;animation:draw .9s cubic-bezier(.4,0,.2,1) backwards}.open .panel{animation:up .5s cubic-bezier(.16,1,.3,1) backwards}
 .spark{flex:none;color:#9c3512}.trend .val{min-width:78px;text-align:right}
 
 .battery{position:relative;height:196px;border-radius:40px;overflow:hidden;background:var(--soft);isolation:isolate}
@@ -123,7 +130,7 @@ nav [aria-current]{color:var(--acc)}nav button:focus-visible{outline-offset:-8px
 /* Movement. .enter is on main while a page arrives, together with how it arrives. */
 .dg{position:relative;text-decoration:none;-webkit-text-fill-color:transparent}.dg::after{content:attr(data-run);position:absolute;left:0;top:var(--a,auto);bottom:var(--b,auto);white-space:pre;line-height:normal;-webkit-text-fill-color:currentColor}
 .rolling{clip-path:inset(-.06em -.2em)}.w,.say>.keep,.say>.hi{display:inline-block}
-.tab .card{animation:deal .85s var(--spring) backwards}.card:nth-child(2){--n:1}.card:nth-child(3){--n:2}.card:nth-child(4){--n:3}.tab .card{animation-delay:calc(var(--n,0)*65ms)}
+.tab .card{animation:deal .85s var(--spring) backwards}.card:nth-child(2){--n:1}.card:nth-child(3){--n:2}.card:nth-child(4){--n:3}.card:nth-child(5){--n:4}.tab .card{animation-delay:calc(var(--n,0)*65ms)}
 .tab .sheet,.new .sheet{animation:rise .7s var(--spring) backwards}.enter .sheet>*{animation:up .7s cubic-bezier(.16,1,.3,1) backwards}.enter .sheet>:nth-child(2){animation-delay:.07s}.enter .sheet>:nth-child(3){animation-delay:.14s}.enter .sheet>:nth-child(n+4){animation-delay:.21s}
 .older{--way:-44px}.newer{--way:44px}:is(.older,.newer) :is(.sheet>*,.face .big>div,.wallet,.a>.seg~*,.plain>.b>section,.plain>.c){animation:across .55s cubic-bezier(.16,1,.3,1) backwards}
 .enter .col{animation:grow .8s cubic-bezier(.16,1,.3,1) calc(.12s + var(--i,0)*45ms) backwards}.enter .num{animation:fade .4s .7s backwards}
@@ -149,7 +156,7 @@ nav{inset:0 auto 0 0;width:var(--rail);padding:0 0 0 env(safe-area-inset-left);f
 .plain{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:auto 1fr;gap:0 56px;padding-block:24px 40px}
 .plain>*+*{margin-top:0}.plain>.b{grid-column:2;grid-row:1/3}.plain>.c{grid-column:1;padding-top:28px}
 h1.say{--say:46px;line-height:1.32}h1.say.long{--say:38px}
-.Today .b{position:sticky;top:24px}.Today .wallet{margin-inline:0;--step:min(156px,calc((100dvh - 150px)/4));--card:calc(var(--step) + 70px)}
+.Today .b{position:sticky;top:24px}.Today .wallet{margin-inline:0;--step:min(156px,calc((100dvh - 150px)/5));--card:calc(var(--step) + 70px)}
 .Trends .b,.Ring .b{padding-top:6px}
 .cover{display:grid;grid-template-columns:42% minmax(0,1fr)}.face{position:sticky;top:0;height:100dvh!important;padding-bottom:44px;padding-right:72px}.sheet{margin:0 0 0 -36px;border-radius:36px 0 0 36px;padding:44px 48px;min-height:100dvh}
 .face h1{font-size:clamp(84px,9vw,128px)}.face h1.words{font-size:64px}.dates{max-width:420px}.demo:not([hidden])~main .face{padding-bottom:88px}}
