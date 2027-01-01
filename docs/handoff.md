@@ -1,6 +1,6 @@
 # Handoff: isochronous-vicuna
 
-State on 26 December 2026: the full app is built in the Canyon design, with a demo that runs without a ring. A real Ring 4 (firmware 2.9.9) connects, pairs, takes the key, syncs and measures live pulse. **The first real nights are in**, but their log has not been checked yet, so everything about sleep is only checked against the simulated ring.
+State on 1 January 2027: the full app is built in the Canyon design, with a demo that runs without a ring. A real Ring 4 (firmware 2.9.9) connects, pairs, takes the key, syncs and measures live pulse. **The first real nights are in**, but their log has not been checked yet, so everything about sleep is only checked against the simulated ring.
 
 ## Goal
 
@@ -54,6 +54,8 @@ Possible later step: Angular + Capacitor APK, if background sync is needed. `src
 - The battery's course is the ring's own note `0x61` starting with `0x24`, plus the level read at each sync (`meta.power`, last 3000). `outlook()` works out the days left. The other `0x61` notes are not understood and not shown.
 - Each night stores `lines`, its curves in steps of five minutes; each day stores `hours`, its steps by hour.
 - `pid` is one ring set-up or one imported stretch. `pids` lists all of them; the screens merge them.
+- Today fills exactly one screen: the sentence scales with the height and the five cards share the rest (`container-type:size` on `.b`, `cqh`). It must be a grid: Chrome measures `cqh` too early in a flex column. `ui.py fit` checks this on five screen sizes, with swipes, Sync on Today and chart labels.
+- A swipe presses the arrows beside the date (`touchstart`/`touchend` on the window). Charts, inputs and the screen edges are left out.
 - `S.day` is the day shown on Today and Sleep, null for the newest. Pulse for a past day is worked out from the raw records when it is opened (`pulseOf()`), so it also works on days without a night.
 - **Times are shown on the clock of the place where they happened**, never converted to where the device is now. `meta.zones` is a log of where the device was (`{ t, zone }`, written at each sync and each time the app comes to the front; `you` marks a zone set by hand for one night). `makePlace()` reads it: a moment takes the last zone before it, a night takes the next one only when the app was opened there within three hours of waking. Each night stores its `zone`, and its `day` follows from it.
 - For syncs before this log existed the zone comes from the last byte of `0x42` (half hours, shown as UTC+1). Not confirmed that a real ring keeps it; 0 counts as unknown. The row "Time zone" on Sleep puts a night right by hand.

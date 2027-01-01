@@ -89,7 +89,7 @@ const S = { cfg: null, ring: null, link: null, device: null, busy: '', live: nul
 const lines = [];
 /* The log holds step names and results only. Never the key, the challenge, the serial or any health value. */
 function log(t) { lines.push(`${new Date().toLocaleTimeString('en-GB')} ${t}`); if (lines.length > 600) lines.shift(); const p = $('#log'); if (p) p.textContent = lines.join('\n'); }
-function say(t, bad) { const m = $('#msg'); clearTimeout(say.t); m.textContent = t || ''; m.classList.toggle('on', !!t); m.classList.toggle('bad', !!bad); if (t && !bad && !t.endsWith('…')) say.t = setTimeout(() => m.classList.remove('on'), 7000); }
+function say(t, bad) { const m = $('#msg'); clearTimeout(say.t); m.textContent = t || ''; m.classList.toggle('on', !!t); m.classList.toggle('bad', !!bad); if (t && !bad && !t.endsWith('…')) say.t = setTimeout(() => m.classList.remove('on'), 5000); }
 
 const HELP = {
   NotFoundError: 'No ring was chosen. If it was not in the list, use “Show all Bluetooth devices”.',
@@ -167,10 +167,11 @@ async function startDemo() {
 }
 const openDemo = (id = 'steady') => { if (DEMO) location.replace(`#demo=${id}`); else location.hash = `demo=${id}`; };
 const leaveDemo = () => { location.hash = ''; };
-const demoBox = () => el('section', { class: 'group scenes' }, el('h2', {}, 'Demo'), el('p', { class: 'small' }, DEMO ? 'Made-up data. Choose what to look at.' : 'The whole app with made-up data. No ring needed, and your own data stays as it is.'),
-  !DEMO && el('div', { class: 'buttons', style: 'padding-bottom:10px' }, quiet('Open demo', () => openDemo())),
-  el('div', {}, Object.entries(SCENES).map(([id, x]) => { const on = DEMO && id === SCENE; return act(x.name, x.note, on ? 'Showing' : 'Show', () => on ? open('Today') : openDemo(id), on ? { 'aria-current': 'true' } : {}); })),
-  DEMO && el('div', { class: 'buttons' }, quiet('Leave demo', leaveDemo)));
+const demoBox = () => {
+  const scenes = el('div', {}, Object.entries(SCENES).map(([id, x]) => { const on = DEMO && id === SCENE; return act(x.name, x.note, on ? 'Showing' : 'Show', () => on ? open('Today') : openDemo(id), on ? { 'aria-current': 'true' } : {}); }));
+  if (DEMO) return el('section', { class: 'group scenes' }, fold('Change demo data', scenes, el('div', { class: 'buttons', style: 'padding-bottom:16px' }, quiet('Leave demo', leaveDemo))));
+  return el('section', { class: 'group scenes' }, el('h2', {}, 'Demo'), el('p', { class: 'small' }, 'The whole app with made-up data. No ring needed, and your own data stays as it is.'), el('div', { class: 'buttons', style: 'padding-bottom:10px' }, quiet('Open demo', () => openDemo())), scenes);
+};
 
 /* ---------- Sync ---------- */
 async function sync(ring) {
@@ -344,7 +345,7 @@ const importAll = file => run('Reading the file', async () => {
 /* ---------- Screens ---------- */
 const TABS = ['Today', 'Sleep', 'Trends', 'Ring'];
 const ICONS = { Today: 'M12 7.8a4.2 4.2 0 1 0 0 8.4 4.2 4.2 0 0 0 0-8.4M12 2.8v2M12 19.2v2M2.8 12h2M19.2 12h2M5.5 5.5l1.4 1.4M17.1 17.1l1.4 1.4M5.5 18.5l1.4-1.4M17.1 6.9l1.4-1.4', Sleep: 'M20 14.2A8.3 8.3 0 1 1 9.8 4a6.6 6.6 0 0 0 10.2 10.2z', Trends: 'M4 19V11M10 19V5M16 19v-6M21 19V8', Ring: 'M12 6a7.2 7.2 0 1 0 0 14.4A7.2 7.2 0 0 0 12 6M9 4h6',
-  Pulse: 'M12 20S4 15.2 4 9.5a4.3 4.3 0 0 1 8-2.2 4.3 4.3 0 0 1 8 2.2C20 15.2 12 20 12 20z', Steps: 'M4 17.5 9 12l3.5 3L20 7M15 7h5v5', Variability: 'M2.5 12.5h4l2.4-6 4.2 12 2.8-8 1.3 2h4.3', Temperature: 'M9.3 13.6V5.4a2.7 2.7 0 0 1 5.4 0v8.2a4.3 4.3 0 1 1-5.4 0zM12 9v7.4', L: 'M14.5 5.5 8 12l6.5 6.5', R: 'M9.5 5.5 16 12l-6.5 6.5', Down: 'M6 9.5l6 6 6-6', X: 'M6 6l12 12M18 6 6 18' };
+  Pulse: 'M12 20S4 15.2 4 9.5a4.3 4.3 0 0 1 8-2.2 4.3 4.3 0 0 1 8 2.2C20 15.2 12 20 12 20z', Steps: 'M4 17.5 9 12l3.5 3L20 7M15 7h5v5', Variability: 'M2.5 12.5h4l2.4-6 4.2 12 2.8-8 1.3 2h4.3', Temperature: 'M9.3 13.6V5.4a2.7 2.7 0 0 1 5.4 0v8.2a4.3 4.3 0 1 1-5.4 0zM12 9v7.4', L: 'M14.5 5.5 8 12l6.5 6.5', R: 'M9.5 5.5 16 12l-6.5 6.5', Down: 'M6 9.5l6 6 6-6', X: 'M6 6l12 12M18 6 6 18', Sync: 'M19.5 12a7.5 7.5 0 0 1-13.4 4.6M4.5 12a7.5 7.5 0 0 1 13.4-4.6M18.4 3.2v4.4H14M5.6 20.8v-4.4H10' };
 const icon = (name, size = 24, w = 2) => svg('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, svg('path', { pathLength: 1, d: ICONS[name] }));
 /* The five subjects, each with its own material. */
 const TOPIC = { Sleep: 'sleep', Pulse: 'pulse', Steps: 'steps', Variability: 'calm', Temperature: 'warm' };
@@ -364,7 +365,7 @@ const long = n => n.end - n.start;
 const asleep = n => n.spent ? n.spent[0] + n.spent[1] + n.spent[2] : n.stages ? [...n.stages].filter(c => c !== '3').length * 300 : null;
 const lowAt = n => n.hr?.length ? n.hr.reduce((a, b) => b[1] < a[1] ? b : a)[0] : null;
 const when = (id, o) => new Date(`${id}T12:00:00Z`).toLocaleDateString('en-GB', { timeZone: 'UTC', ...o });
-const dayName = id => `${id === today() ? 'Today' : id === shift(today(), -1) ? 'Yesterday' : when(id, { weekday: 'long' })}${id > shift(today(), -2) ? ',' : ''} ${when(id, { day: 'numeric', month: 'long' })}${id.slice(0, 4) === today().slice(0, 4) || id > shift(today(), -300) ? '' : ` ${id.slice(0, 4)}`}`;
+const dayName = id => `${id === today() ? 'Today' : id === shift(today(), -1) ? 'Yesterday' : when(id, { weekday: 'long' })}${id > shift(today(), -2) ? ',' : ''} ${when(id, { day: 'numeric', month: 'short' })}${id.slice(0, 4) === today().slice(0, 4) || id > shift(today(), -300) ? '' : ` ${id.slice(0, 4)}`}`;
 const firstDay = () => [...S.nights.map(n => n.day), ...Object.keys(S.days), ...(S.hr.length ? [place.day(S.hr[0][0])] : []), today()].sort()[0];
 const shift = (id, d) => new Date(Date.parse(`${id}T12:00:00Z`) + d * 864e5).toISOString().slice(0, 10);
 
@@ -373,12 +374,12 @@ function view() {
   const W = document.documentElement.clientWidth, H = innerHeight, wide = W >= 900 && W > H, pad = W >= 600 ? 40 : W < 360 ? 18 : 24, A = W - 96;
   return { W, H, wide, col: wide ? (Math.min(A, 1240) - 152) / 2 : W - 2 * pad, sheet: Math.min(760, wide ? .58 * A - 60 : W - 2 * pad) };
 }
-const arrows = (what, older, newer, mid) => { const a = (i, name, on) => el('button', { class: 'arrow', 'aria-label': `${name} ${what}`, disabled: !on, onclick: on || (() => {}) }, icon(i, 24, 2.4)); return el('div', { class: 'dates' }, a('L', 'Previous', older), mid, a('R', 'Next', newer)); };
+const arrows = (what, older, newer, mid, more) => { const a = (i, name, on) => el('button', { class: 'arrow', 'aria-label': `${name} ${what}`, disabled: !on, onclick: on || (() => {}) }, icon(i, 24, 2.4)); return el('div', { class: 'dates' }, a('L', 'Previous', older), mid, a('R', 'Next', newer), more); };
 /* Arrows to step, and the date itself opens the calendar. older and newer are days, or nothing at the end. */
-function dates(day, older, newer, what) {
+function dates(day, older, newer, what, note, more) {
   const text = dayName(day), box = el('input', { type: 'date', tabindex: '-1', 'aria-hidden': 'true', min: firstDay(), max: today(), onchange: () => { if (box.value && box.validity.valid) pick(box.value); } }); box.value = day;
   return arrows(what, older && (() => pick(older)), newer && (() => pick(newer)),
-    el('div', { class: 'when' }, box, el('button', { id: 'when', 'aria-label': `${text}, choose a date`, onclick: () => { try { box.showPicker(); } catch { box.focus(); box.click(); } } }, text, icon('Down', 16, 2.8))));
+    el('div', { class: 'when' }, box, el('button', { id: 'when', 'aria-label': `${text}, choose a date`, onclick: () => { try { box.showPicker(); } catch { box.focus(); box.click(); } } }, text, icon('Down', 16, 2.8)), note && el('small', {}, note)), more);
 }
 const row = (name, val, note) => el('div', { class: 'item' }, el('dt', {}, name, note && el('small', {}, note)), el('dd', { class: 'val' }, val));
 const list = (...rows) => { const r = rows.flat().filter(Boolean); return r.length > 0 && el('dl', {}, r); };
@@ -406,7 +407,7 @@ function compared(i) {
   const n = S.nights[i], len = long(n), before = S.nights.slice(i + 1);
   for (const [word, less] of [['longest', x => long(x) < len], ['shortest', x => long(x) > len]]) {
     let k = 0; while (before[k] && less(before[k])) k++;
-    if (k >= 3) return `your ${word} ${before[k] ? `since ${before[k].day > shift(n.day, -7) ? when(before[k].day, { weekday: 'long' }) : when(before[k].day, { day: 'numeric', month: 'long' })}` : 'so far'}`;
+    if (k >= 3) return `your ${word} ${before[k] ? `since ${before[k].day > shift(n.day, -7) ? when(before[k].day, { weekday: 'long' }) : when(before[k].day, { day: 'numeric', month: 'short' })}` : 'so far'}`;
   }
   const v = before.slice(0, 14).map(long); if (v.length < 3) return '';
   const d = len - median(v); return Math.abs(d) < 1200 ? 'about as long as usual' : `${tight(span(Math.abs(d)))} ${d > 0 ? 'longer' : 'shorter'} than usual`;
@@ -438,9 +439,16 @@ function heartLine({ hr, start, end, zone, rest = 'low', least = 10, color, even
   const pts = s.map(([t, b]) => [3 + (t - start) / (end - start) * (w - 6), 34 + (hi - b) / (hi - lo) * 78, t]), g = svg('svg', { width: w, height: 122, viewBox: `0 0 ${w} 122`, role: 'img', 'aria-label': name });
   g.append(svg('path', { class: 'draw', pathLength: 1, d: pts.map((q, i) => `${i && q[2] - pts[i - 1][2] < gap ? 'L' : 'M'}${q[0].toFixed(1)} ${q[1].toFixed(1)}`).join(''), fill: 'none', stroke: 'currentColor', 'stroke-width': 3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
   const dot = svg('circle', { r: 7, fill: '#3a1408', stroke: '#f6e6d2', 'stroke-width': 3 }), text = svg('text', { 'text-anchor': 'middle' }); g.append(dot, text);
-  const put = i => { const [x, y, t] = pts[i], label = `${say(hr[i][1])} ${week ? dateText(t).split(' ')[0] : 'at'} ${clockText(t, zone)}`, half = label.length * 4.5, c = Math.min(w - half, Math.max(half, x)); dot.setAttribute('cx', x); dot.setAttribute('cy', y); text.setAttribute('x', c); text.setAttribute('y', Math.max(15, Math.min(y, ...pts.filter(q => Math.abs(q[0] - c) < half + 4).map(q => q[1])) - 15)); text.textContent = label; };
+  /* Under a finger the number stays above it. At rest it takes the free place nearest to its dot, beside or below it too. */
+  const put = (i, rest) => {
+    const [x, y, t] = pts[i], label = `${say(hr[i][1])} ${week ? dateText(t).split(' ')[0] : 'at'} ${clockText(t, zone)}`, half = label.length * 4.5, mid = Math.min(w - half, Math.max(half, x));
+    const spot = (c, under) => { const near = pts.filter(q => Math.abs(q[0] - c) < half + 4).map(q => q[1]), over = Math.abs(x - c) < half + 12; return under ? Math.max(...near, over ? y : 0) + 25 : Math.max(15, Math.min(...near, over ? y : 999) - 15); };
+    let best = [mid, spot(mid)], cost = y - best[1];
+    if (rest) for (let c = half; c <= w - half; c += 4) for (const under of [false, true]) { const at = spot(c, under), d = Math.abs(at - 5 - y) + Math.abs(c - mid) * .45 + (under ? 6 : 0); if (at <= 122 && d < cost) { cost = d; best = [c, at]; } }
+    dot.setAttribute('cx', x); dot.setAttribute('cy', y); text.setAttribute('x', best[0]); text.setAttribute('y', best[1]); text.textContent = label;
+  };
   const box = el('div', { class: 'line', ...(color && { style: `color:${color}` }) }, g, week ? weekdays(start, end, w) : hours(start, end, w, zone)), at = e => { const x = e.clientX - box.getBoundingClientRect().left; let b = 0; pts.forEach((q, i) => { if (Math.abs(q[0] - x) < Math.abs(pts[b][0] - x)) b = i; }); put(b); };
-  for (const k of ['pointermove', 'pointerdown']) box.addEventListener(k, at); for (const k of ['pointerleave', 'pointercancel']) box.addEventListener(k, () => put(low)); put(low); return box;
+  for (const k of ['pointermove', 'pointerdown']) box.addEventListener(k, at); for (const k of ['pointerleave', 'pointercancel']) box.addEventListener(k, () => put(low, true)); put(low, true); return box;
 }
 const nightLine = (n, w) => n.hr?.length > 5 && el('section', { class: 'panel' }, el('h2', {}, 'Pulse through the night'), heartLine(n, w - 20, `Pulse through the night, lowest ${num(n.low)} at ${clockText(lowAt(n), n.zone)}`));
 
@@ -568,12 +576,16 @@ function welcome() {
   return plain('Today', [el('p', { class: 'name' }, 'Your ring'), lead(DEMO ? 'No ring yet. Set it up in three steps.' : 'No ring yet. Set it up, or look around with made-up data.'), el('div', { class: a.length > 1 ? 'two' : '' }, can ? a : a.reverse())],
     el('div', { class: 'wallet' }, Object.entries(TOPIC).map(([name, topic]) => el('div', { class: `card mat ${topic}` }, el('span', { class: 'chip' }, icon(name)), el('div', {}, el('b', {}, name), el('small', {}, promise[name]))))));
 }
+/* Beside the date: how fresh the page is and a sync, or on a past day the way back to today. */
+const syncPill = () => el('button', { class: `pill${S.busy ? ' busy' : ''}`, 'aria-label': S.busy || 'Sync the ring', disabled: !!S.busy, onclick: doSync }, icon('Sync', 20, 2.4), 'Sync');
+const freshness = () => !S.cfg.last ? 'not synced yet' : `synced ${place.day(S.cfg.last) === today() ? clockText(S.cfg.last) : dateText(S.cfg.last)}`;
 function todayScreen() {
   if (!S.cfg && !S.nights.length) return welcome();
   if (S.card) return { Pulse: pulsePage, Steps: stepsPage, Variability: calmPage, Temperature: warmPage }[S.card]();
   const f = dayFacts(), behind = S.cfg && (!S.cfg.last || place.day(S.cfg.last) <= f.id) && (f.late || (f.past && !f.n));
-  return plain('Today', [dates(f.id, f.id > firstDay() && shift(f.id, -1), f.past && shift(f.id, 1), 'day'), sentence(f), behind && el('p', { class: 'lead small' }, 'Sync the ring to get the rest of it.')],
-    [wallet(f), f.past ? quiet('Back to today', () => pick(null), { class: 'btn soft big wide', disabled: false }) : measure()]);
+  const beside = f.past ? el('button', { class: 'pill', 'aria-label': 'Back to today', onclick: () => pick(null) }, 'Today') : S.cfg && syncPill();
+  return plain('Today', [dates(f.id, f.id > firstDay() && shift(f.id, -1), f.past && shift(f.id, 1), 'day', !f.past && S.cfg && freshness(), beside), sentence(f), behind && el('p', { class: 'lead small' }, 'Sync the ring to get the rest of it.')],
+    wallet(f), !f.past && measure());
 }
 
 /* ---------- The pages behind the cards ---------- */
@@ -749,6 +761,15 @@ function render(how = '') {
   if (was) [...document.querySelectorAll('main button, main input, nav button')].find(n => mark(n) === was)?.focus({ preventScroll: true });
   enter(how, old);
 }
+
+/* A swipe steps like the arrows beside the date. Charts keep the finger to themselves, and the edges belong to Android. */
+let swipe = null;
+addEventListener('touchstart', e => { const p = e.touches[0]; swipe = e.touches.length === 1 && !S.live && e.target.closest?.('main') && !e.target.closest('.line,.bars,input,select,pre') && p.clientX > 28 && p.clientX < innerWidth - 28 ? [p.clientX, p.clientY, e.timeStamp] : null; }, { passive: true });
+addEventListener('touchend', e => {
+  if (!swipe) return; const p = e.changedTouches[0], dx = p.clientX - swipe[0], dy = p.clientY - swipe[1], quick = e.timeStamp - swipe[2] < 700; swipe = null;
+  if (quick && Math.abs(dx) > 56 && Math.abs(dx) > 2 * Math.abs(dy)) document.querySelectorAll('.dates .arrow')[dx > 0 ? 0 : 1]?.click();
+}, { passive: true });
+addEventListener('touchcancel', () => { swipe = null; }, { passive: true });
 
 /* ---------- Start ---------- */
 const ANALYSIS = 5; /* Raise this when analyse() changes: stored nights are then worked out again from the raw records. */

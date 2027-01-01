@@ -1,7 +1,7 @@
 """Runs the built index.html in Chrome with a fake Bluetooth ring. Needs: pip install playwright, and Chrome.
-Runs everything. `ui.py demo`, `scenes`, `ring`, `travel`, `moves`, `model` or `walk` runs one part, so they can run side by side."""
+Runs everything. `ui.py demo`, `fit`, `scenes`, `ring`, `travel`, `moves`, `model` or `walk` runs one part, so they can run side by side."""
 import http.server,os,re,sys,threading,time
-PART=sys.argv[1:] or ['demo','scenes','ring','travel','moves','model','walk']
+PART=sys.argv[1:] or ['demo','fit','scenes','ring','travel','moves','model','walk']
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)),'..'))
 from playwright.sync_api import sync_playwright
 os.makedirs('shots',exist_ok=True)
@@ -47,7 +47,7 @@ with sync_playwright() as p:
         g.click('text=Heart rate by hour'); assert g.locator('tbody tr').count()>=20; g.click('text=Heart rate by hour'); assert not g.locator('text=Measure pulse').count(); back(g); assert g.inner_text('#when').startswith('Yesterday')
         for k in ('Steps','Variability','Temperature'): v=g.inner_text(f'[data-card={k}] .serif'); card(g,k); assert g.inner_text('main h1')==v; assert g.locator('.col').count()>=5; drawn(g,f'demo-{name}-{k.lower()}'); g.go_back(); g.wait_for_selector('.wallet'); g.wait_for_timeout(500)
         # a night's value opens into its curve, bars answer the finger, and every curve can be read as a table
-        g.click('text=Back to today'); tab(g,'Sleep'); r=g.locator('.rows details'); assert r.count()>=4; r.first.locator('summary').click(); g.wait_for_selector('.rows details[open] .line'); drawn(g,f'demo-{name}-night-row'); tab(g,'Today')
+        g.click('[aria-label="Back to today"]'); tab(g,'Sleep'); r=g.locator('.rows details'); assert r.count()>=4; r.first.locator('summary').click(); g.wait_for_selector('.rows details[open] .line'); drawn(g,f'demo-{name}-night-row'); tab(g,'Today')
         card(g,'Temperature'); g.wait_for_selector('text=Skin through the day'); assert re.search(r'Skin, measured at \d\d:\d\d',g.inner_text('.page')) and '°C' in g.inner_text('.sheet'); assert g.locator('.col.range').count()==7
         g.click('text=Temperature by hour'); assert g.locator('tbody tr').count()>=8; back(g)
         card(g,'Steps'); x=g.locator('.bars.drag'); x.evaluate("n=>n.scrollIntoView({block:'center'})"); g.wait_for_timeout(900); was=x.inner_text(); o=x.bounding_box(); g.mouse.move(o['x']+o['width']*.42,o['y']+o['height']/2); g.mouse.down(); g.mouse.move(o['x']+o['width']*.45,o['y']+o['height']/2); got=x.inner_text(); g.mouse.up(); assert got!=was and '10:00' in got,(was,got)
@@ -56,7 +56,7 @@ with sync_playwright() as p:
         choose=lambda d: g.evaluate("d=>{const i=document.querySelector('.when input'),x=new Date();x.setDate(x.getDate()-d);i.value=dayId(x/1000);i.dispatchEvent(new Event('change'))}",d)
         choose(5); g.wait_for_selector('#when:has-text("Yesterday")',state='detached'); was=g.inner_text('#when'); tab(g,'Sleep'); assert was in g.inner_text('#when'),(was,g.inner_text('#when'))
         choose(200); until(g,"!document.querySelector('#when').textContent.includes(%r)"%was); tab(g,'Today'); assert g.inner_text('#when').startswith('Today,')
-        choose(2); g.click('text=Back to today'); assert g.inner_text('#when').startswith('Today,')
+        choose(2); g.click('[aria-label="Back to today"]'); assert g.inner_text('#when').startswith('Today,')
         g.evaluate("HTMLInputElement.prototype.showPicker=function(){window.__asked=this.max}"); g.click('#when'); assert g.evaluate('__asked===dayId(Date.now()/1000)')
         tab(g,'Trends'); assert g.locator('.bar').count()==7; drawn(g,f'demo-{name}-week'); g.click('text=Month'); assert g.locator('.bar').count()==30; g.click('text=Year'); assert g.locator('.nights .day').count()==12
         g.click('text=Week'); t=g.inner_text('#range'); g.click('[aria-label="Previous period"]'); assert g.inner_text('#range')!=t and g.locator('.bar').count()==7; g.click('[aria-label="Next period"]'); assert g.inner_text('#range')==t and g.is_disabled('[aria-label="Next period"]')
@@ -68,17 +68,43 @@ with sync_playwright() as p:
         # no bluetooth, like iPhone
         c=b.new_context(viewport={'width':390,'height':844}); g=c.new_page(); g.add_init_script("Object.defineProperty(Navigator.prototype,'bluetooth',{value:undefined})"); g.goto(U); g.wait_for_selector('text=No ring'); tab(g,'Ring'); g.wait_for_selector('text=This browser cannot use Bluetooth'); tab(g,'Today'); g.click('text=Open demo'); g.wait_for_selector('text=Synced.',timeout=30000); assert '#demo' in g.url
         g.click('#leave'); g.wait_for_selector('text=No ring'); assert '#demo' not in g.url
+    if 'fit' in PART:
+        g=page(360,720,url='about:blank')
+        # all five cards are in sight on any usual phone or tablet, in every kind of day, and nothing to tap is small
+        for w,h in ((360,720),(390,760),(430,860),(800,1232),(1280,752)):
+            g.set_viewport_size({'width':w,'height':h}); g.goto('about:blank'); g.goto(U+'#demo'); g.wait_for_selector('text=Synced.',timeout=30000); g.wait_for_timeout(1200)
+            for _ in range(3):
+                low=g.evaluate("[Math.max(...[...document.querySelectorAll('.card')].map(n=>n.getBoundingClientRect().bottom)),innerWidth>innerHeight?innerHeight:document.querySelector('nav').getBoundingClientRect().top]"); assert low[0]<=low[1] and fits(g),(w,h,low)
+                assert g.evaluate("[...document.querySelectorAll('.pill,.arrow,#when,.card')].every(n=>n.getBoundingClientRect().height>=44)"); g.click('[aria-label="Previous day"]'); g.wait_for_timeout(700)
+        g.set_viewport_size({'width':390,'height':760}); g.wait_for_timeout(400); g.click('[aria-label="Back to today"]')
+        # the ring can be synced from Today
+        assert re.search(r'synced \d\d:\d\d',g.inner_text('.dates')); g.evaluate("S.cfg.last-=90000;render()"); assert re.search(r'synced \w{3} \d',g.inner_text('.dates')),g.inner_text('.dates')
+        g.click('.pill'); g.wait_for_selector('.pill.busy'); assert g.is_disabled('.pill'); g.wait_for_selector('.pill:not(.busy)',timeout=30000); assert re.search(r'synced \d\d:\d\d',g.inner_text('.dates')); drawn(g,'demo-today-synced')
+        # a swipe changes the day, but not on a chart, from the edge of the screen, or while scrolling
+        c=g.context.new_cdp_session(g)
+        def swipe(x,y,dx,dy=0):
+            at=lambda k: [{'x':x+dx*k,'y':y+dy*k}]
+            c.send('Input.dispatchTouchEvent',{'type':'touchStart','touchPoints':at(0)})
+            for k in (.3,.6,1): c.send('Input.dispatchTouchEvent',{'type':'touchMove','touchPoints':at(k)})
+            c.send('Input.dispatchTouchEvent',{'type':'touchEnd','touchPoints':[]}); g.wait_for_timeout(700); return g.inner_text('#when')
+        assert swipe(120,500,160).startswith('Yesterday') and g.locator('.wallet').count(); assert swipe(280,500,-160).startswith('Today') and swipe(280,500,-160).startswith('Today')
+        assert swipe(8,500,160).startswith('Today') and swipe(120,300,60,160).startswith('Today'); g.evaluate('scrollTo(0,0)')
+        card(g,'Pulse'); g.wait_for_timeout(600); g.locator('.line').first.evaluate("n=>n.scrollIntoView({block:'center'})"); o=g.locator('.line').first.bounding_box(); assert swipe(o['x']+60,o['y']+60,160).startswith('Today')
+        # at rest the number stands close to its dot and never on the line
+        for id in ('steady','first','sport'):
+            g.goto('about:blank'); g.goto(U+'#demo='+id); g.wait_for_selector('text=Synced.',timeout=30000); card(g,'Pulse'); g.wait_for_timeout(1600)
+            for far,hit in g.evaluate('''[...document.querySelectorAll('.line')].map(n=>{const t=n.querySelector('text').getBBox(),d=n.querySelector('circle'),x=+d.getAttribute('cx'),y=+d.getAttribute('cy'),p=n.querySelector('path'),L=p.getTotalLength(),X=Math.max(t.x-x,0,x-t.x-t.width),Y=Math.max(t.y-y,0,y-t.y-t.height);let hit=0;for(let i=0;i<=L;i+=2){const q=p.getPointAtLength(i);if(q.x>t.x&&q.x<t.x+t.width&&q.y>t.y+3&&q.y<t.y+t.height-4)hit++}return [Math.hypot(X,Y),hit]})'''): assert far<48 and hit==0,(id,far,hit)
     if 'scenes' in PART:
         g=page(390,844,url=U+'#demo'); g.wait_for_selector('text=Synced.',timeout=30000)
         # every scenario, picked from the list in Ring, on every screen
         big=lambda: g.inner_text('.battery b')
         for id,name,nights in (('short','Short nights',300),('sick','Sick days',300),('sport','Hard training',300),('gaps','Patchy data',100),('first','First day',0)):
-            tab(g,'Ring'); g.click(f'.scenes >> text={name}'); g.wait_for_selector(f'#demo >> text=Demo: {name}.'); g.wait_for_selector('text=Synced.',timeout=30000); assert g.url.endswith('#demo='+id)
+            tab(g,'Ring'); g.click('text=Change demo data'); g.click(f'.scenes >> text={name}'); g.wait_for_selector(f'#demo >> text=Demo: {name}.'); g.wait_for_selector('text=Synced.',timeout=30000); assert g.url.endswith('#demo='+id)
             n=g.evaluate("DB.tx('nights','readonly',t=>t.objectStore('nights').getAll()).then(x=>x.length)"); assert n>=nights and (nights or not n),(name,n)
             for t in ('Today','Sleep','Trends','Ring'): tab(g,t); drawn(g,f'scene-{id}-{t.lower()}')
-            assert big()==('9%' if id=='gaps' else '87%'); assert g.inner_text('[aria-current=true]').startswith(name)
+            assert big()==('9%' if id=='gaps' else '87%'); assert g.locator('[aria-current=true]').text_content().startswith(name)
         # the set-up walk-through
-        g.click('.scenes >> text=New ring'); g.wait_for_selector('#demo >> text=Demo: New ring.'); g.click('text=Connect ring'); g.wait_for_selector('text=Connected. Save',timeout=30000)
+        g.click('text=Change demo data'); g.click('.scenes >> text=New ring'); g.wait_for_selector('#demo >> text=Demo: New ring.'); g.click('text=Connect ring'); g.wait_for_selector('text=Connected. Save',timeout=30000)
         with g.expect_download() as d: g.click('text=Save key file')
         assert d.value.suggested_filename.startswith('demo-'); g.click('text=Install key and sync'); g.wait_for_selector('text=Synced.',timeout=30000); tab(g,'Sleep'); g.wait_for_selector('text=In bed,')
         assert g.evaluate("indexedDB.databases().then(d=>d.map(x=>x.name).sort().join())") in ('ring,ring-demo','ring-demo')
@@ -125,7 +151,7 @@ with sync_playwright() as p:
         e=page(390,844); e.wait_for_selector('text=No ring'); e.evaluate("""async()=>{const s=new SimRing({history:true}); await adopt({pid:1,key:'00'.repeat(16)}); const ev=s.events.filter(e=>[0x80,0x50].includes(e.tag));
           await DB.tx(['events','anchors'],'readwrite',t=>{for(const e of ev)t.objectStore('events').put({pid:1,ds:e.ds,tag:e.tag,h:hex(e.b)});t.objectStore('anchors').put({pid:1,ds:0,unix:s.t0})}); await DB.set('analysis',0)}""")
         e.reload(); e.wait_for_selector('text=Wear the ring to bed'); e.wait_for_selector('text=Last pulse'); drawn(e,'first-day'); assert e.evaluate("DB.get('days').then(d=>Object.keys(d).length)")>2
-        e.click('[aria-label="Previous day"]'); e.wait_for_selector('text=No sleep was stored for this day.'); drawn(e,'first-yesterday'); card(e,'Pulse'); e.wait_for_selector('text=Typical pulse'); e.wait_for_selector('.line'); back(e); e.click('text=Back to today')
+        e.click('[aria-label="Previous day"]'); e.wait_for_selector('text=No sleep was stored for this day.'); drawn(e,'first-yesterday'); card(e,'Pulse'); e.wait_for_selector('text=Typical pulse'); e.wait_for_selector('.line'); back(e); e.click('[aria-label="Back to today"]')
         for t in ('Sleep','Trends'): tab(e,t); drawn(e,f'first-{t}')
         # network is blocked by the page itself
         r=g.evaluate("fetch('https://example.com').then(()=>'LEAK',e=>'blocked')"); assert r=='blocked'
@@ -140,7 +166,7 @@ with sync_playwright() as p:
         def screens(g):
             out=[]; tab(g,'Sleep'); g.wait_for_selector('text=In bed,')
             for _ in range(3): out.append(page_text(g)); g.click('[aria-label="Previous night"]'); g.wait_for_timeout(300)
-            tab(g,'Today'); g.wait_for_selector('.wallet'); out.append(re.sub(r'(last, at )[\d:]+',r'\1',g.inner_text('main'))); card(g,'Pulse'); out.append(re.sub(r'(Latest pulse\nat )[\d:]+',r'\1',g.inner_text('.page'))); back(g); tab(g,'Trends'); out.append(g.inner_text('main')); tab(g,'Sleep'); g.evaluate("pick(null)"); return out
+            tab(g,'Today'); g.wait_for_selector('.wallet'); out.append(re.sub(r'(last, at |synced )[\d:]+',r'\1',g.inner_text('main'))); card(g,'Pulse'); out.append(re.sub(r'(Latest pulse\nat )[\d:]+',r'\1',g.inner_text('.page'))); back(g); tab(g,'Trends'); out.append(g.inner_text('main')); tab(g,'Sleep'); g.evaluate("pick(null)"); return out
         bare=lambda x: [t.replace(', Bratislava time','').replace(', UTC+1 time','').replace('UTC+1','Bratislava') for t in x]
         home=screens(g); assert 'Bratislava' in home[0] and 'Bratislava time' not in home[0],home[0]
         g.fly('Europe/Sofia')

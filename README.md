@@ -20,7 +20,7 @@ The key file is the only way back into the ring without a factory reset. Never c
 
 Export now and then: clearing Chrome's data deletes the history, and Import brings it back from the exported file. The file holds the readings, not the key.
 
-Tap the date on Today or Sleep to choose a day, or step with the arrows. It shows that day's night, steps and pulse.
+Tap **Sync** beside the date on Today to fetch the newest data. Tap the date on Today or Sleep to choose a day, step with the arrows, or swipe left and right. It shows that day's night, steps and pulse.
 
 Sleep stages, time asleep, steps and oxygen are estimates.
 
@@ -28,7 +28,7 @@ Sleep stages, time asleep, steps and oxygen are estimates.
 
     python3 build.py          # joins src/ into index.html
     node test/protocol.mjs    # protocol tests, no browser needed
-    python3 test/ui.py        # every screen in Chrome with a fake ring; `demo`, `scenes`, `ring`, `travel`, `moves`, `model` or `walk` runs one part
+    python3 test/ui.py        # every screen in Chrome with a fake ring; `demo`, `fit`, `scenes`, `ring`, `travel`, `moves`, `model` or `walk` runs one part
 
 Edit `src/`, never `index.html`. Add `#demo` to the address for the demo, `#demo=sick` for one scenario (ids in `SCENES`, `src/sim.js`). How it works: [docs/handoff.md](docs/handoff.md).
 
