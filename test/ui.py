@@ -71,11 +71,15 @@ with sync_playwright() as p:
     if 'fit' in PART:
         g=page(360,720,url='about:blank')
         # all five cards are in sight on any usual phone or tablet, in every kind of day, and nothing to tap is small
-        for w,h in ((360,720),(390,760),(430,860),(800,1232),(1280,752)):
-            g.set_viewport_size({'width':w,'height':h}); g.goto('about:blank'); g.goto(U+'#demo'); g.wait_for_selector('text=Synced.',timeout=30000); g.wait_for_timeout(1200)
+        for w,h,sc in ((360,720,'steady'),(390,760,'steady'),(430,860,'steady'),(800,1232,'steady'),(1280,752,'steady'),(360,720,'sick'),(1280,752,'sick')):
+            g.set_viewport_size({'width':w,'height':h}); g.goto('about:blank'); g.goto(U+'#demo='+sc); g.wait_for_selector('text=Synced.',timeout=30000); g.wait_for_timeout(1200)
             for _ in range(3):
                 low=g.evaluate("[Math.max(...[...document.querySelectorAll('.card')].map(n=>n.getBoundingClientRect().bottom)),innerWidth>innerHeight?innerHeight:document.querySelector('nav').getBoundingClientRect().top]"); assert low[0]<=low[1] and fits(g),(w,h,low)
                 assert g.evaluate("[...document.querySelectorAll('.pill,.arrow,#when,.card')].every(n=>n.getBoundingClientRect().height>=44)"); g.click('[aria-label="Previous day"]'); g.wait_for_timeout(700)
+            if sc=='sick':
+                g.click('[aria-label="Back to today"]'); g.click('button.hi.warm'); g.wait_for_selector('.close'); g.wait_for_timeout(700)
+                assert g.evaluate("(()=>{const r=document.createRange();r.selectNodeContents(document.querySelector('.face h1'));const a=r.getBoundingClientRect(),b=document.querySelector('.close').getBoundingClientRect();return a.right<=b.left||a.bottom<=b.top})()"),(w,h); back(g); g.click('[aria-label="Previous day"]')
+        g.goto('about:blank'); g.goto(U+'#demo'); g.wait_for_selector('text=Synced.',timeout=30000); g.click('[aria-label="Previous day"]')
         g.set_viewport_size({'width':390,'height':760}); g.wait_for_timeout(400); g.click('[aria-label="Back to today"]')
         # the ring can be synced from Today
         assert re.search(r'synced \d\d:\d\d',g.inner_text('.dates')); g.evaluate("S.cfg.last-=90000;render()"); assert re.search(r'synced \w{3} \d',g.inner_text('.dates')),g.inner_text('.dates')
@@ -102,7 +106,13 @@ with sync_playwright() as p:
             tab(g,'Ring'); g.click('text=Change demo data'); g.click(f'.scenes >> text={name}'); g.wait_for_selector(f'#demo >> text=Demo: {name}.'); g.wait_for_selector('text=Synced.',timeout=30000); assert g.url.endswith('#demo='+id)
             n=g.evaluate("DB.tx('nights','readonly',t=>t.objectStore('nights').getAll()).then(x=>x.length)"); assert n>=nights and (nights or not n),(name,n)
             for t in ('Today','Sleep','Trends','Ring'): tab(g,t); drawn(g,f'scene-{id}-{t.lower()}')
-            assert big()==('9%' if id=='gaps' else '87%'); assert g.locator('[aria-current=true]').text_content().startswith(name)
+            tab(g,'Today'); g.locator('.signs').scroll_into_view_if_needed() if nights else None; got=g.inner_text('.signs .go') if nights else ''
+            if id=='sick':
+                assert got in ('Strong signs','Some signs') and 'of strain last night' in g.inner_text('main'),got; g.click('button.hi.warm'); g.wait_for_selector('.close'); assert g.inner_text('main h1')==got and g.locator('.val.odd').count()>=2; drawn(g,'signs-sick')
+                g.click('.group >> text=Show >> nth=0'); g.wait_for_timeout(500); assert g.inner_text('main h1') in ('Strong signs','Some signs'); back(g)
+            elif id=='short': assert got=='No signs'; g.click('.signs'); g.wait_for_selector('.close'); assert not g.locator('.val.odd').count(); drawn(g,'signs-none'); back(g)
+            elif not nights: assert not g.locator('.signs').count()
+            tab(g,'Ring'); assert big()==('9%' if id=='gaps' else '87%'); assert g.locator('[aria-current=true]').text_content().startswith(name)
         # the set-up walk-through
         g.click('text=Change demo data'); g.click('.scenes >> text=New ring'); g.wait_for_selector('#demo >> text=Demo: New ring.'); g.click('text=Connect ring'); g.wait_for_selector('text=Connected. Save',timeout=30000)
         with g.expect_download() as d: g.click('text=Save key file')

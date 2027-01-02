@@ -553,10 +553,22 @@ const mark = (name, text) => el('span', { class: `hi ${TOPIC[name]}` }, text);
 /* A comma or full stop stays on the line of the number before it. */
 const lead = (...parts) => { for (let i = 1; i < parts.length; i++) if (parts[i - 1]?.nodeName && /^[,.]/.test(parts[i])) { parts[i - 1] = el('span', { class: 'keep' }, parts[i - 1], parts[i][0]); parts[i] = parts[i].slice(1); }
   const h = el('h1', { class: 'say' }, parts); if (h.textContent.length > 125) h.classList.add('long'); return h; };
+const SIGN = ['No signs', 'Some signs', 'Strong signs'], openSigns = () => openCard('Signs');
+const signPill = level => el('button', { class: 'hi warm', 'aria-label': `${SIGN[level]} of strain, open`, onclick: openSigns }, SIGN[level]);
+const learning = s => s.known < LEARN ? `learning, ${s.known} of ${LEARN} nights` : 'too little was measured';
+/* Below the cards: what the early warning says, also when there is nothing to warn about. */
+function signRow(f) {
+  if (!f.n) return null; const s = signs(S.nights, f.i);
+  return el('button', { class: 'item signs', onclick: openSigns }, el('span', { class: 't' }, 'Early warning', el('small', {}, s.level === null ? learning(s) : f.late ? `night to ${dayText(f.n.day)}` : 'compared with your usual nights')), el('span', { class: 'go' }, s.level === null ? 'Open' : SIGN[s.level]));
+}
 function sentence(f) {
   const { n, i, day, v, last, past, late } = f, out = [], walked = day && day.steps >= 50, steps = walked && [past ? 'you walked about ' : 'you have walked about ', hi('Steps', round(day.steps)), past ? ' steps.' : ' steps so far.'];
   const cap = p => p && [p[0].replace('you', 'You'), ...p.slice(1)];
-  if (n) {
+  const sign = n && !late ? signs(S.nights, i).level : 0;
+  if (sign) {
+    const u = usual('low', i), d = u === null || n.low == null ? 0 : Math.round(n.low) - Math.round(u);
+    out.push(signPill(sign), ` of strain ${past ? 'that' : 'last'} night. You slept `, hi('Sleep', span(long(n))), ...(n.low != null ? [' and your pulse settled to ', hi('Pulse', num(n.low)), d > 2 ? `, ${d} above your usual.` : '.'] : ['.']));
+  } else if (n) {
     const c = compared(i); out.push(late ? `Your latest night, to ${when(n.day, { weekday: 'long' })}, was ` : 'A night of ', hi('Sleep', span(long(n))), late ? ' long' : '', c && !late ? `, ${c}` : '', '. ');
     if (n.low != null && !late) {
       const u = usual('low', i), d = u === null ? 0 : Math.round(n.low) - Math.round(u), pulse = ['Your pulse settled to ', hi('Pulse', num(n.low))];
@@ -581,11 +593,11 @@ const syncPill = () => el('button', { class: `pill${S.busy ? ' busy' : ''}`, 'ar
 const freshness = () => !S.cfg.last ? 'not synced yet' : `synced ${place.day(S.cfg.last) === today() ? clockText(S.cfg.last) : dateText(S.cfg.last)}`;
 function todayScreen() {
   if (!S.cfg && !S.nights.length) return welcome();
-  if (S.card) return { Pulse: pulsePage, Steps: stepsPage, Variability: calmPage, Temperature: warmPage }[S.card]();
+  if (S.card) return { Pulse: pulsePage, Steps: stepsPage, Variability: calmPage, Temperature: warmPage, Signs: signsPage }[S.card]();
   const f = dayFacts(), behind = S.cfg && (!S.cfg.last || place.day(S.cfg.last) <= f.id) && (f.late || (f.past && !f.n));
   const beside = f.past ? el('button', { class: 'pill', 'aria-label': 'Back to today', onclick: () => pick(null) }, 'Today') : S.cfg && syncPill();
   return plain('Today', [dates(f.id, f.id > firstDay() && shift(f.id, -1), f.past && shift(f.id, 1), 'day', !f.past && S.cfg && freshness(), beside), sentence(f), behind && el('p', { class: 'lead small' }, 'Sync the ring to get the rest of it.')],
-    wallet(f), !f.past && measure());
+    wallet(f), (!f.past || f.n) && [!f.past && measure(), signRow(f)]);
 }
 
 /* ---------- The pages behind the cards ---------- */
@@ -635,6 +647,21 @@ function calmPage() {
     n && nightCurve(n, 'hrv', w, 'Variability through the night'), items.some(x => x.v) && chart('Variability', 'seven nights, ms', bars('calm', items, w, 150)),
     n && nightRows(n, i, w, ['breath', 'temp', 'spo2']),
     el('p', { class: 'small' }, 'Variability is how uneven the time between heartbeats is. Compare it only with your own usual. Oxygen is an estimate. This is not a medical device.'));
+}
+
+/* ---------- Early warning ---------- */
+function signsPage() {
+  const f = dayFacts(), { n, i } = f, s = signs(S.nights, i), odd = s.parts.filter(p => p.points), one = s.level > 0, prev = one && signs(S.nights, i + 1).level > 0;
+  const words = !n ? f.past ? 'No sleep was stored for this day.' : 'Wear the ring to bed, then sync in the morning.' : s.level === null ? s.known < LEARN ? `It gets to know your normal nights first. ${LEARN - s.known} more to go.` : 'The ring measured too little of this night to tell.'
+    : one ? `Your body worked harder than usual${prev ? ', two nights in a row' : ''}. ${s.level > 1 ? 'Rest, and watch how you feel.' : 'Take it easy.'}` : odd.length ? 'One reading was off, which means little by itself.' : 'Your night looks like your usual ones.';
+  const names = { ...Object.fromEntries(Object.keys(SIGNS).map(k => [k, KEYS[k][0]])), temp: 'Skin asleep' };
+  const line = p => { const d = Math.abs(p.v - p.usual), up = SIGNS[p.k][0] > 0; return el('div', { class: 'item trend' }, el('dt', {}, names[p.k], el('small', {}, p.points ? `${show(p.k, d)} ${up ? 'above' : 'below'} usual` : 'as usual')), el('dd', {}, spark(S.nights.slice(i, i + 14).reverse().map(x => x[p.k] ?? null))), el('dd', { class: `val${p.points ? ' odd' : ''}` }, show(p.k, p.v))); };
+  const earlier = n ? S.nights.slice(i + 1, i + 31).map((x, k) => [x, signs(S.nights, i + 1 + k).level]).filter(x => x[1]) : [];
+  return cover('Signs', one ? 'warm' : 'calm', { top: cardTop(f), big: !n ? 'No night' : s.level === null ? 'Learning' : SIGN[s.level], close: true, under: [n && (f.late ? `night to ${dayText(n.day)}` : one ? 'of strain' : s.level === null ? `${Math.min(s.known, LEARN)} of ${LEARN} nights` : 'of strain')] },
+    el('h2', { class: 'claim' }, words), s.parts.length > 0 && list(s.parts.map(line)),
+    one && el('p', { class: 'lead' }, 'A cold on its way can look like this. So can alcohol, hard training, a late meal, a hot room, travel or a bad night.'),
+    earlier.length > 0 && el('section', { class: 'group' }, el('h2', {}, 'Earlier signs'), earlier.slice(0, 6).map(([x, l]) => act(when(x.day, { weekday: 'long', day: 'numeric', month: 'short' }), l > 1 ? 'strong signs' : 'some signs', 'Show', () => pick(x.day), { disabled: false }))),
+    el('p', { class: 'small' }, `Compares skin temperature, lowest pulse, breathing and variability with your own last six weeks. Several have to be off together, or one far off for two nights. It can miss an illness and it can be wrong. If you feel unwell, trust that and not the ring. This is not a medical device.`));
 }
 
 /* ---------- Sleep ---------- */

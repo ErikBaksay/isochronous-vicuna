@@ -66,7 +66,7 @@ button.hi::after{content:"";position:absolute;inset:-6px 0}
 .pill.busy svg{animation:turn 1.1s linear infinite}@keyframes turn{to{transform:rotate(1turn)}}
 
 /* The wallet. Today fills one screen: the cards share the height that the words leave. svh, so they stay still when the browser's bar hides. */
-.Today{--least:316px;display:grid;grid-template:auto minmax(var(--least),1fr) auto/minmax(0,1fr);min-height:calc(100svh - var(--demo,0px) + 16px)}.Today:has(.c){min-height:calc(100svh - var(--demo,0px) + 104px)}.Today>.b{container-type:size}.demo:not([hidden])~main{--demo:48px}
+.Today{--least:316px;display:grid;grid-template:auto minmax(var(--least),1fr) auto/minmax(0,1fr);min-height:calc(100svh - var(--demo,0px) + 16px)}.Today:has(.c){--more:108px;min-height:calc(100svh - var(--demo,0px) + var(--more))}.Today:has(.c>.btn){--more:104px}.Today:has(.btn+.signs){--more:180px}.Today .c>*+*{margin-top:12px}.Today>.b{container-type:size}.demo:not([hidden])~main{--demo:48px}
 .wallet{--step:clamp(60px,(100cqh - 16px)/5,104px);--card:calc(var(--step) + 62px);margin-inline:-12px;display:flex;flex-direction:column}
 .card{position:relative;display:flex;align-items:flex-start;gap:12px;width:100%;height:var(--card);margin:0;padding:calc((var(--step) - 46px)/2) 20px 0 16px;border:0;border-radius:32px;text-align:left;background-position:50% 12%;isolation:isolate;overflow:hidden;box-shadow:0 -8px 24px rgb(20 5 0/.13);transition:transform .5s var(--spring)}
 .card+.card{margin-top:calc(var(--step) - var(--card))}.card:last-child{height:calc(var(--step) + 16px)}
@@ -80,7 +80,7 @@ button.card:focus-visible{outline-offset:-6px}
 .face{position:relative;display:flex;flex-direction:column;height:calc(322px + env(safe-area-inset-top));padding:calc(var(--top,14px) + env(safe-area-inset-top)) var(--pad) 84px;background-position:50% 22%;isolation:isolate;view-transition-name:face}
 .face::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(rgb(var(--s)/.86),rgb(var(--s)/.4) 27%,rgb(var(--s)/.12) 48%,rgb(var(--s)/.66))}
 .face .big{margin-top:auto;display:flex;align-items:flex-end;gap:12px}.face .big>div{flex:1;min-width:0}
-.face h1{font-size:72px;line-height:1;letter-spacing:-.04em;white-space:nowrap;padding-bottom:12px;margin-left:-2px}.face h1.words{font-size:52px}
+.face h1{font-size:72px;line-height:1;letter-spacing:-.04em;white-space:nowrap;padding-bottom:12px;margin-left:-2px}.face h1.words{font-size:52px}.Signs .face h1.words{font-size:min(11.6vw,52px)}
 .face p{font-weight:600;line-height:1.4}.face .top>.name{justify-content:center}
 .close{flex:none;width:48px;height:48px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:rgb(255 255 255/calc(var(--chip) + .06));color:inherit;backdrop-filter:blur(12px)}
 .sheet{position:relative;margin-top:-56px;padding:30px var(--pad) calc(var(--bar) + 28px + env(safe-area-inset-bottom));border-radius:36px 36px 0 0;background:var(--bg)}
@@ -108,7 +108,7 @@ button.item{width:100%;text-align:left;background:none;border-width:1px 0 0;bord
 .sheet .bars{margin-bottom:42px}.sheet>dl+.rows{margin-top:0}dl+.rows>:first-child{border-top:1px solid var(--ln)!important}
 .rows>details{border-color:var(--ln)}.rows>:first-child{border-top:0}.rows summary{gap:12px;min-height:64px;padding:10px 0}.rows summary .t{flex:1;min-width:0}.rows summary small{display:block;font-size:14px;font-weight:500;color:var(--dim)}.rows summary .val{text-align:right}.rows summary::after{margin-left:2px;border-color:var(--dim);border-width:0 2px 2px 0}.rows .spark{width:72px;height:25px}.rows .panel{margin-bottom:14px}
 .open .draw{stroke-dasharray:1 1;animation:draw .9s cubic-bezier(.4,0,.2,1) backwards}.open .panel{animation:up .5s cubic-bezier(.16,1,.3,1) backwards}
-.spark{flex:none;color:#9c3512}.trend .val{min-width:78px;text-align:right}
+.spark{flex:none;color:#9c3512}.val.odd{color:#8f2f41}.trend .val{min-width:78px;text-align:right}
 
 .battery{position:relative;height:196px;border-radius:40px;overflow:hidden;background:var(--soft);isolation:isolate}
 .battery .mat{position:absolute;inset:0 auto 0 0;border-radius:0 28px 28px 0;background-position:50% 20%;min-width:14px;isolation:isolate;overflow:hidden}.battery .mat::before{content:"";position:absolute;inset:0;border-radius:inherit;background:linear-gradient(rgb(var(--s)/.1),rgb(var(--s)/.72))}
@@ -169,7 +169,7 @@ nav [aria-current]{color:var(--acc)}nav button:focus-visible{outline-offset:-8px
 @media (max-width:380px){.Today h1.say{--say:min(26px,3.3svh)}.Today h1.say.long{--say:min(23px,2.9svh)}.demo{gap:4px;font-size:13px}.demo button{padding:0 8px}}
 @media (max-width:359px){:root{--pad:18px}h1.say{--say:28px}.card{gap:9px}.card .serif{font-size:25px}.spark{width:76px}.face h1{font-size:62px}}
 @media (min-width:600px){:root{--pad:40px}h1.say{--say:50px}h1.say.long{--say:42px}.Today h1.say{--say:50px}.Today h1.say.long{--say:42px}.Today{--least:516px}.wallet{--step:clamp(100px,(100cqh - 16px)/5,150px)}.card{padding-inline:32px 36px;gap:20px}.chip{width:58px;height:58px}.card{padding-top:calc((var(--step) - 58px)/2)}.card b{font-size:22px}.card small{font-size:16px}.card .serif{font-size:48px;line-height:58px}
-.face{height:420px!important}.face h1{font-size:112px}.face h1.words{font-size:72px}.face p{font-size:19px}.claim{font-size:32px}.battery{height:260px}.battery b{font-size:84px}.sheet{padding-top:38px}}
+.face{height:420px!important}.face h1{font-size:112px}.face h1.words,.Signs .face h1.words{font-size:72px}.face p{font-size:19px}.claim{font-size:32px}.battery{height:260px}.battery b{font-size:84px}.sheet{padding-top:38px}}
 @media (min-width:900px) and (orientation:landscape){
 :root{--rail:96px;--bar:0px;--pad:48px}
 nav{inset:0 auto 0 0;width:var(--rail);padding:0 0 0 env(safe-area-inset-left);flex-direction:column;border-top:0;border-right:1px solid var(--ln);gap:8px}nav button{flex:none;width:100%;min-height:76px}nav i{top:23px;right:-1px;width:3px;height:30px;border-radius:3px 0 0 3px}
@@ -181,7 +181,7 @@ h1.say,.Today h1.say{--say:46px;line-height:1.32}h1.say.long,.Today h1.say.long{
 .page.Today{min-height:0;grid-template:auto 1fr/repeat(2,minmax(0,1fr))}.Today>.b{position:sticky;top:24px;height:calc(100svh - var(--demo,0px) - 48px)}.Today .wallet{margin-inline:0;--step:clamp(64px,(100cqh - 16px)/5,156px);--card:calc(var(--step) + 70px)}.Today .dates{max-width:none}
 .Trends .b,.Ring .b{padding-top:6px}
 .cover{display:grid;grid-template-columns:42% minmax(0,1fr)}.face{position:sticky;top:0;height:100dvh!important;padding-bottom:44px;padding-right:72px}.sheet{margin:0 0 0 -36px;border-radius:36px 0 0 36px;padding:44px 48px;min-height:100dvh}
-.face h1{font-size:clamp(84px,9vw,128px)}.face h1.words{font-size:64px}.dates{max-width:420px}.demo:not([hidden])~main .face{padding-bottom:88px}}
+.face h1{font-size:clamp(84px,9vw,128px)}.face h1.words{font-size:64px}.Signs .face h1.words{font-size:min(4.2vw,64px)}.dates{max-width:420px}.demo:not([hidden])~main .face{padding-bottom:88px}}
 @media (prefers-reduced-motion:reduce){*,::before,::after,::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -671,6 +671,25 @@ function outlook(power, now) {
   const good = runs.filter(x => x.end - x.from >= 43200 && x.top - x.low >= 5), days = good.reduce((s, x) => s + x.end - x.from, 0) / 86400; if (!days) return null;
   const perDay = good.reduce((s, x) => s + x.top - x.low, 0) / days, [t, p] = power.at(-1);
   return { perDay, left: Math.max(0, p / perDay - (now - t) / 86400), charged: runs.length > 1 && r.top > 40 ? { t: r.from, to: r.top } : null };
+}
+
+/* Early warning: how far four night readings are from your own usual, all in the direction they take when the body is under strain.
+   Our own rules, not Oura's. Each has the direction, and the least spread that still counts as normal. */
+const SIGNS = { temp: [1, () => .25], low: [1, () => 2], breath: [1, () => .4], hrv: [-1, m => Math.max(4, m * .08)] }, LEARN = 14;
+/* nights: newest first. Gives level 0 to 2, or null with how many nights are known, while it is still learning. */
+function signs(nights, i) {
+  const n = nights[i], from = n && new Date(Date.parse(`${n.day}T12:00:00Z`) - 42 * 864e5).toISOString().slice(0, 10), before = n ? nights.slice(i + 1).filter(x => x.day >= from) : [];
+  const read = (night, k, base) => {
+    const v = night?.[k], past = base.map(x => x[k]).filter(x => x != null); if (v == null || past.length < 10) return null;
+    const [way, floor] = SIGNS[k], m = median(past), z = way * (v - m) / Math.max(floor(m), 1.48 * median(past.map(x => Math.abs(x - m))));
+    return { k, v, usual: m, points: z >= 3.5 ? 2 : z >= 2 ? 1 : 0 };
+  };
+  const known = before.length, all = Object.keys(SIGNS); if (!n || known < LEARN) return { level: null, known, parts: [] };
+  const parts = all.map(k => read(n, k, before)).filter(Boolean), odd = parts.filter(p => p.points), sum = odd.reduce((a, p) => a + p.points, 0);
+  if (parts.length < 2) return { level: null, known, parts };
+  /* One reading alone counts only when it is far off and was off the night before as well. */
+  const again = odd.some(p => p.points === 2 && read(before[0], p.k, before.slice(1))?.points);
+  return { level: odd.length >= 3 && sum >= 4 ? 2 : odd.length >= 2 || again ? 1 : 0, known, parts };
 }
 
 function analyse(events, clock, place = makePlace()) {
@@ -1576,10 +1595,22 @@ const mark = (name, text) => el('span', { class: `hi ${TOPIC[name]}` }, text);
 /* A comma or full stop stays on the line of the number before it. */
 const lead = (...parts) => { for (let i = 1; i < parts.length; i++) if (parts[i - 1]?.nodeName && /^[,.]/.test(parts[i])) { parts[i - 1] = el('span', { class: 'keep' }, parts[i - 1], parts[i][0]); parts[i] = parts[i].slice(1); }
   const h = el('h1', { class: 'say' }, parts); if (h.textContent.length > 125) h.classList.add('long'); return h; };
+const SIGN = ['No signs', 'Some signs', 'Strong signs'], openSigns = () => openCard('Signs');
+const signPill = level => el('button', { class: 'hi warm', 'aria-label': `${SIGN[level]} of strain, open`, onclick: openSigns }, SIGN[level]);
+const learning = s => s.known < LEARN ? `learning, ${s.known} of ${LEARN} nights` : 'too little was measured';
+/* Below the cards: what the early warning says, also when there is nothing to warn about. */
+function signRow(f) {
+  if (!f.n) return null; const s = signs(S.nights, f.i);
+  return el('button', { class: 'item signs', onclick: openSigns }, el('span', { class: 't' }, 'Early warning', el('small', {}, s.level === null ? learning(s) : f.late ? `night to ${dayText(f.n.day)}` : 'compared with your usual nights')), el('span', { class: 'go' }, s.level === null ? 'Open' : SIGN[s.level]));
+}
 function sentence(f) {
   const { n, i, day, v, last, past, late } = f, out = [], walked = day && day.steps >= 50, steps = walked && [past ? 'you walked about ' : 'you have walked about ', hi('Steps', round(day.steps)), past ? ' steps.' : ' steps so far.'];
   const cap = p => p && [p[0].replace('you', 'You'), ...p.slice(1)];
-  if (n) {
+  const sign = n && !late ? signs(S.nights, i).level : 0;
+  if (sign) {
+    const u = usual('low', i), d = u === null || n.low == null ? 0 : Math.round(n.low) - Math.round(u);
+    out.push(signPill(sign), ` of strain ${past ? 'that' : 'last'} night. You slept `, hi('Sleep', span(long(n))), ...(n.low != null ? [' and your pulse settled to ', hi('Pulse', num(n.low)), d > 2 ? `, ${d} above your usual.` : '.'] : ['.']));
+  } else if (n) {
     const c = compared(i); out.push(late ? `Your latest night, to ${when(n.day, { weekday: 'long' })}, was ` : 'A night of ', hi('Sleep', span(long(n))), late ? ' long' : '', c && !late ? `, ${c}` : '', '. ');
     if (n.low != null && !late) {
       const u = usual('low', i), d = u === null ? 0 : Math.round(n.low) - Math.round(u), pulse = ['Your pulse settled to ', hi('Pulse', num(n.low))];
@@ -1604,11 +1635,11 @@ const syncPill = () => el('button', { class: `pill${S.busy ? ' busy' : ''}`, 'ar
 const freshness = () => !S.cfg.last ? 'not synced yet' : `synced ${place.day(S.cfg.last) === today() ? clockText(S.cfg.last) : dateText(S.cfg.last)}`;
 function todayScreen() {
   if (!S.cfg && !S.nights.length) return welcome();
-  if (S.card) return { Pulse: pulsePage, Steps: stepsPage, Variability: calmPage, Temperature: warmPage }[S.card]();
+  if (S.card) return { Pulse: pulsePage, Steps: stepsPage, Variability: calmPage, Temperature: warmPage, Signs: signsPage }[S.card]();
   const f = dayFacts(), behind = S.cfg && (!S.cfg.last || place.day(S.cfg.last) <= f.id) && (f.late || (f.past && !f.n));
   const beside = f.past ? el('button', { class: 'pill', 'aria-label': 'Back to today', onclick: () => pick(null) }, 'Today') : S.cfg && syncPill();
   return plain('Today', [dates(f.id, f.id > firstDay() && shift(f.id, -1), f.past && shift(f.id, 1), 'day', !f.past && S.cfg && freshness(), beside), sentence(f), behind && el('p', { class: 'lead small' }, 'Sync the ring to get the rest of it.')],
-    wallet(f), !f.past && measure());
+    wallet(f), (!f.past || f.n) && [!f.past && measure(), signRow(f)]);
 }
 
 /* ---------- The pages behind the cards ---------- */
@@ -1658,6 +1689,21 @@ function calmPage() {
     n && nightCurve(n, 'hrv', w, 'Variability through the night'), items.some(x => x.v) && chart('Variability', 'seven nights, ms', bars('calm', items, w, 150)),
     n && nightRows(n, i, w, ['breath', 'temp', 'spo2']),
     el('p', { class: 'small' }, 'Variability is how uneven the time between heartbeats is. Compare it only with your own usual. Oxygen is an estimate. This is not a medical device.'));
+}
+
+/* ---------- Early warning ---------- */
+function signsPage() {
+  const f = dayFacts(), { n, i } = f, s = signs(S.nights, i), odd = s.parts.filter(p => p.points), one = s.level > 0, prev = one && signs(S.nights, i + 1).level > 0;
+  const words = !n ? f.past ? 'No sleep was stored for this day.' : 'Wear the ring to bed, then sync in the morning.' : s.level === null ? s.known < LEARN ? `It gets to know your normal nights first. ${LEARN - s.known} more to go.` : 'The ring measured too little of this night to tell.'
+    : one ? `Your body worked harder than usual${prev ? ', two nights in a row' : ''}. ${s.level > 1 ? 'Rest, and watch how you feel.' : 'Take it easy.'}` : odd.length ? 'One reading was off, which means little by itself.' : 'Your night looks like your usual ones.';
+  const names = { ...Object.fromEntries(Object.keys(SIGNS).map(k => [k, KEYS[k][0]])), temp: 'Skin asleep' };
+  const line = p => { const d = Math.abs(p.v - p.usual), up = SIGNS[p.k][0] > 0; return el('div', { class: 'item trend' }, el('dt', {}, names[p.k], el('small', {}, p.points ? `${show(p.k, d)} ${up ? 'above' : 'below'} usual` : 'as usual')), el('dd', {}, spark(S.nights.slice(i, i + 14).reverse().map(x => x[p.k] ?? null))), el('dd', { class: `val${p.points ? ' odd' : ''}` }, show(p.k, p.v))); };
+  const earlier = n ? S.nights.slice(i + 1, i + 31).map((x, k) => [x, signs(S.nights, i + 1 + k).level]).filter(x => x[1]) : [];
+  return cover('Signs', one ? 'warm' : 'calm', { top: cardTop(f), big: !n ? 'No night' : s.level === null ? 'Learning' : SIGN[s.level], close: true, under: [n && (f.late ? `night to ${dayText(n.day)}` : one ? 'of strain' : s.level === null ? `${Math.min(s.known, LEARN)} of ${LEARN} nights` : 'of strain')] },
+    el('h2', { class: 'claim' }, words), s.parts.length > 0 && list(s.parts.map(line)),
+    one && el('p', { class: 'lead' }, 'A cold on its way can look like this. So can alcohol, hard training, a late meal, a hot room, travel or a bad night.'),
+    earlier.length > 0 && el('section', { class: 'group' }, el('h2', {}, 'Earlier signs'), earlier.slice(0, 6).map(([x, l]) => act(when(x.day, { weekday: 'long', day: 'numeric', month: 'short' }), l > 1 ? 'strong signs' : 'some signs', 'Show', () => pick(x.day), { disabled: false }))),
+    el('p', { class: 'small' }, `Compares skin temperature, lowest pulse, breathing and variability with your own last six weeks. Several have to be off together, or one far off for two nights. It can miss an illness and it can be wrong. If you feel unwell, trust that and not the ring. This is not a medical device.`));
 }
 
 /* ---------- Sleep ---------- */

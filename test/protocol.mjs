@@ -1,5 +1,5 @@
 import fs from 'fs'; import assert from 'assert'; import vm from 'vm';
-const src = ['core','sim'].map(f => fs.readFileSync(new URL(`../src/${f}.js`, import.meta.url),'utf8')).join('') + ';({SCENES,SimRing,Ring,Bundles,parseMany,decode,answerChallenge,REQ,hex,unhex,validateBatch,parseLive,makeClock,analyse,le,F,toCsv,fromCsv,stepsPerMinute,estimateStages,sleepModel,sleepInput,modelStages,modelNights,offset,dayId,dayStart,addZone,makePlace,zoneRows,slots,worn,outlook})';
+const src = ['core','sim'].map(f => fs.readFileSync(new URL(`../src/${f}.js`, import.meta.url),'utf8')).join('') + ';({SCENES,SimRing,Ring,Bundles,parseMany,decode,answerChallenge,REQ,hex,unhex,validateBatch,parseLive,makeClock,analyse,le,F,toCsv,fromCsv,stepsPerMinute,estimateStages,sleepModel,sleepInput,modelStages,modelNights,offset,dayId,dayStart,addZone,makePlace,zoneRows,slots,worn,outlook,signs})';
 const M = vm.runInThisContext(src); const {hex,unhex,REQ}=M; let n=0; const eq=(a,b,m)=>{assert.deepStrictEqual(JSON.parse(JSON.stringify(a)),b,m);n++};
 // vectors from open_oura's own tests
 eq(hex(await M.answerChallenge(unhex('4431967d8bacc2659743142b68391d9a'),unhex('0e2d6a0a08c99b4365f458e6e97382'))),'a38a8772d3acb6db5c2b516dd56987c8');
@@ -105,6 +105,16 @@ eq(M.decode(0x61,unhex('245f6810')),{battery:95}); for (const x of ['24ff6810','
   for (const x of r.nights) for (const [k,l] of Object.entries(x.lines)) assert(l.length===Math.floor((x.end-x.start)/300)&&l.some(v=>v!=null)&&l.every(v=>v==null||Number.isFinite(v)),k); n++;
   assert(r.nights.filter(x=>['hrv','breath','temp','moves'].every(k=>x.lines[k])).length>=12); n++;
   assert(M.outlook(r.power,r.power.at(-1)[0]).perDay>5); n++;
+}
+{
+  // early warning: quiet on normal nights, quiet while learning, and clear when several readings are off together
+  const day=i=>new Date(Date.UTC(2026,2,20)-i*864e5).toISOString().slice(0,10), base=Array.from({length:30},(_,i)=>({day:day(i),temp:34.5+(i%3-1)*.1,low:50+i%3-1,breath:14+(i%3-1)*.2,hrv:45+(i%5-2)*2})), lv=(...odd)=>M.signs(base.map((x,i)=>({...x,...odd[i]})),0).level;
+  eq(lv(),0); eq(M.signs(base.slice(0,14),0).level,null); eq(M.signs(base.slice(0,14),0).known,13); eq(M.signs(base.slice(0,15),0).level,0); eq(M.signs([],0).level,null); eq(M.signs(base,-1).level,null);
+  eq(lv({temp:35.6,low:60,breath:16.5,hrv:25}),2); eq(lv({temp:35.1,low:55}),1); eq(lv({low:54.2}),0); eq(lv({temp:36}),0); eq(lv({temp:36},{temp:36}),1);
+  eq(lv({temp:33,low:42,breath:12,hrv:80}),0); // the other direction is no sign
+  eq(lv({temp:null,low:null,breath:null,hrv:null}),null); eq(lv({temp:36,low:null,breath:null,hrv:25}),1);
+  const gap=base.map((x,i)=>i?{...x,day:day(i+60)}:x); eq(M.signs(gap,0).level,null); // nights from long ago do not count as usual
+  for (const scene of ['steady','short','sick']) { const sim=new M.SimRing({scene,nights:45}), N=M.analyse(sim.events,ds=>sim.t0+ds/10).nights, l=N.map((_,i)=>M.signs(N,i).level); assert(scene==='sick'?l[0]===2&&l.slice(3).every(x=>!x):l.every(x=>!x),`${scene} ${l}`); n++; }
 }
 // every demo scenario makes sense at any time of day, and none shows anything from the future
 const Real=Date; for (const h of [.2,3,7,12,23.9]) for (const scene of Object.keys(M.SCENES)) {
