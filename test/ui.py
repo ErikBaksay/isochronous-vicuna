@@ -112,6 +112,13 @@ with sync_playwright() as p:
                 g.click('.group >> text=Show >> nth=0'); g.wait_for_timeout(500); assert g.inner_text('main h1') in ('Strong signs','Some signs'); back(g)
             elif id=='short': assert got=='No signs'; g.click('.signs'); g.wait_for_selector('.close'); assert not g.locator('.val.odd').count(); drawn(g,'signs-none'); back(g)
             elif not nights: assert not g.locator('.signs').count()
+            if id=='sick':
+                # marking an illness, moving its start, ending it, starting over and undoing it; all of it is kept
+                kept=lambda: g.evaluate("DB.get('usual').then(x=>JSON.stringify([x.sick.map(s=>[s.from,s.to]),x.from]))"); D=lambda n: g.evaluate("n=>shift(today(),n)",n); dumps=lambda x: __import__('json').dumps(x,separators=(',',':'))
+                def hit(t,want): g.click(f'.item:has-text("{t}")'); g.wait_for_timeout(500); assert kept()==dumps(want),(t,kept(),want)
+                g.click('[aria-label="Back to today"]'); g.wait_for_timeout(500); g.click('.signs'); g.wait_for_selector('.close'); hit('I am sick',[[[D(0),None]],None]); assert 'You are marked as sick' in g.inner_text('.claim'); g.click('[aria-label="Previous day"]'); g.wait_for_timeout(500); g.click('[aria-label="Previous day"]'); g.wait_for_timeout(500)
+                hit('It started earlier',[[[D(-2),None]],None]); g.evaluate("S.day=null,render()"); g.wait_for_timeout(500); drawn(g,'signs-marked'); hit('I am well again',[[[D(-2),D(-1)]],None]); g.once('dialog',lambda d:d.accept()); hit('Start over',[[[D(-2),D(-1)]],D(0)]); assert g.inner_text('main h1')=='Learning'; drawn(g,'signs-over')
+                hit('Started over',[[[D(-2),D(-1)]],None]); assert g.inner_text('main h1')==got; hit('Remove',[[],None]); hit('I am sick',[[[D(0),None]],None]); hit('I am well again',[[],None]); back(g)
             tab(g,'Ring'); assert big()==('9%' if id=='gaps' else '87%'); assert g.locator('[aria-current=true]').text_content().startswith(name)
         # the set-up walk-through
         g.click('text=Change demo data'); g.click('.scenes >> text=New ring'); g.wait_for_selector('#demo >> text=Demo: New ring.'); g.click('text=Connect ring'); g.wait_for_selector('text=Connected. Save',timeout=30000)

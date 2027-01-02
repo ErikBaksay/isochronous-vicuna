@@ -480,9 +480,10 @@ function outlook(power, now) {
 /* Early warning: how far four night readings are from your own usual, all in the direction they take when the body is under strain.
    Our own rules, not Oura's. Each has the direction, and the least spread that still counts as normal. */
 const SIGNS = { temp: [1, () => .25], low: [1, () => 2], breath: [1, () => .4], hrv: [-1, m => Math.max(4, m * .08)] }, LEARN = 14;
-/* nights: newest first. Gives level 0 to 2, or null with how many nights are known, while it is still learning. */
-function signs(nights, i) {
-  const n = nights[i], from = n && new Date(Date.parse(`${n.day}T12:00:00Z`) - 42 * 864e5).toISOString().slice(0, 10), before = n ? nights.slice(i + 1).filter(x => x.day >= from) : [];
+/* skip(day, shown): nights that do not count as usual when looking at the day shown.
+   nights: newest first. Gives level 0 to 2, or null with how many nights are known, while it is still learning. */
+function signs(nights, i, skip = () => false) {
+  const n = nights[i], from = n && new Date(Date.parse(`${n.day}T12:00:00Z`) - 42 * 864e5).toISOString().slice(0, 10), before = n ? nights.slice(i + 1).filter(x => x.day >= from && !skip(x.day, n.day)) : [];
   const read = (night, k, base) => {
     const v = night?.[k], past = base.map(x => x[k]).filter(x => x != null); if (v == null || past.length < 10) return null;
     const [way, floor] = SIGNS[k], m = median(past), z = way * (v - m) / Math.max(floor(m), 1.48 * median(past.map(x => Math.abs(x - m))));
@@ -492,7 +493,7 @@ function signs(nights, i) {
   const parts = all.map(k => read(n, k, before)).filter(Boolean), odd = parts.filter(p => p.points), sum = odd.reduce((a, p) => a + p.points, 0);
   if (parts.length < 2) return { level: null, known, parts };
   /* One reading alone counts only when it is far off and was off the night before as well. */
-  const again = odd.some(p => p.points === 2 && read(before[0], p.k, before.slice(1))?.points);
+  const again = odd.some(p => p.points === 2 && read(nights[i + 1], p.k, before.filter(x => x.day < nights[i + 1].day))?.points);
   return { level: odd.length >= 3 && sum >= 4 ? 2 : odd.length >= 2 || again ? 1 : 0, known, parts };
 }
 

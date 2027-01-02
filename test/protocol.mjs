@@ -114,6 +114,8 @@ eq(M.decode(0x61,unhex('245f6810')),{battery:95}); for (const x of ['24ff6810','
   eq(lv({temp:33,low:42,breath:12,hrv:80}),0); // the other direction is no sign
   eq(lv({temp:null,low:null,breath:null,hrv:null}),null); eq(lv({temp:36,low:null,breath:null,hrv:25}),1);
   const gap=base.map((x,i)=>i?{...x,day:day(i+60)}:x); eq(M.signs(gap,0).level,null); // nights from long ago do not count as usual
+  // sick nights do not become the usual: after 26 of them a sick night still stands out, and without marking it does not
+  const ill=base.map((x,i)=>i<26?{...x,temp:x.temp+1.2,low:x.low+12}:x).concat(base.map((x,i)=>({...x,day:day(i+30)}))), skip=d=>d>=day(25); eq(M.signs(ill,0).level,0); eq(M.signs(ill,0,skip).level,1); eq(M.signs(base,0,()=>true).known,0);
   for (const scene of ['steady','short','sick']) { const sim=new M.SimRing({scene,nights:45}), N=M.analyse(sim.events,ds=>sim.t0+ds/10).nights, l=N.map((_,i)=>M.signs(N,i).level); assert(scene==='sick'?l[0]===2&&l.slice(3).every(x=>!x):l.every(x=>!x),`${scene} ${l}`); n++; }
 }
 // every demo scenario makes sense at any time of day, and none shows anything from the future

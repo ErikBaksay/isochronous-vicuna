@@ -676,9 +676,10 @@ function outlook(power, now) {
 /* Early warning: how far four night readings are from your own usual, all in the direction they take when the body is under strain.
    Our own rules, not Oura's. Each has the direction, and the least spread that still counts as normal. */
 const SIGNS = { temp: [1, () => .25], low: [1, () => 2], breath: [1, () => .4], hrv: [-1, m => Math.max(4, m * .08)] }, LEARN = 14;
-/* nights: newest first. Gives level 0 to 2, or null with how many nights are known, while it is still learning. */
-function signs(nights, i) {
-  const n = nights[i], from = n && new Date(Date.parse(`${n.day}T12:00:00Z`) - 42 * 864e5).toISOString().slice(0, 10), before = n ? nights.slice(i + 1).filter(x => x.day >= from) : [];
+/* skip(day, shown): nights that do not count as usual when looking at the day shown.
+   nights: newest first. Gives level 0 to 2, or null with how many nights are known, while it is still learning. */
+function signs(nights, i, skip = () => false) {
+  const n = nights[i], from = n && new Date(Date.parse(`${n.day}T12:00:00Z`) - 42 * 864e5).toISOString().slice(0, 10), before = n ? nights.slice(i + 1).filter(x => x.day >= from && !skip(x.day, n.day)) : [];
   const read = (night, k, base) => {
     const v = night?.[k], past = base.map(x => x[k]).filter(x => x != null); if (v == null || past.length < 10) return null;
     const [way, floor] = SIGNS[k], m = median(past), z = way * (v - m) / Math.max(floor(m), 1.48 * median(past.map(x => Math.abs(x - m))));
@@ -688,7 +689,7 @@ function signs(nights, i) {
   const parts = all.map(k => read(n, k, before)).filter(Boolean), odd = parts.filter(p => p.points), sum = odd.reduce((a, p) => a + p.points, 0);
   if (parts.length < 2) return { level: null, known, parts };
   /* One reading alone counts only when it is far off and was off the night before as well. */
-  const again = odd.some(p => p.points === 2 && read(before[0], p.k, before.slice(1))?.points);
+  const again = odd.some(p => p.points === 2 && read(nights[i + 1], p.k, before.filter(x => x.day < nights[i + 1].day))?.points);
   return { level: odd.length >= 3 && sum >= 4 ? 2 : odd.length >= 2 || again ? 1 : 0, known, parts };
 }
 
@@ -1127,7 +1128,7 @@ class BleLink {
 }
 
 /* ---------- State ---------- */
-const S = { cfg: null, ring: null, link: null, device: null, busy: '', live: null, bpm: null, info: {}, modes: {}, hr: [], skin: [], power: [], nights: [], days: {}, zones: [], pids: [], tab: 'Today', day: null, card: null, back: 0, pulse: new Map(), period: 'Week', open: new Set(), step: 1, draft: null, showAll: false, saved: false };
+const S = { cfg: null, ring: null, link: null, device: null, busy: '', live: null, bpm: null, info: {}, modes: {}, hr: [], skin: [], power: [], nights: [], days: {}, zones: [], usual: { sick: [], from: null }, pids: [], tab: 'Today', day: null, card: null, back: 0, pulse: new Map(), period: 'Week', open: new Set(), step: 1, draft: null, showAll: false, saved: false };
 const lines = [];
 /* The log holds step names and results only. Never the key, the challenge, the serial or any health value. */
 function log(t) { lines.push(`${new Date().toLocaleTimeString('en-GB')} ${t}`); if (lines.length > 600) lines.shift(); const p = $('#log'); if (p) p.textContent = lines.join('\n'); }
@@ -1396,7 +1397,12 @@ const KEYS = { low: ['Lowest pulse', 0, '', 2], avg: ['Average pulse', 0, '', 2]
 /* How each night reading is drawn: colour, least height of the scale, and the point it rests on. */
 const CURVE = { hrv: ['#24453e', 20, 'high'], breath: ['#5a2140', 3, 'low'], temp: ['#8f2f41', 1, 'high'], spo2: ['#5a2140', 4, 'low'], moves: ['#744200', 4, 'high'] };
 const show = (k, v) => v == null ? 'No data' : num(v, KEYS[k][1]) + KEYS[k][2];
-function usual(k, i) { const v = S.nights.slice(i + 1, i + 15).map(n => n[k]).filter(x => x != null); return v.length >= 3 ? median(v) : null; }
+/* Sick days never count as your usual, nor do nights before you started over. */
+const sickOn = day => S.usual.sick.find(x => day >= x.from && (!x.to || day <= x.to));
+const apart = (day, shown) => !!sickOn(day) || !!S.usual.from && shown >= S.usual.from && day < S.usual.from;
+const signOf = i => signs(S.nights, i, apart);
+async function setUsual(x) { S.usual = { ...S.usual, ...x }; try { await DB.set('usual', S.usual); } catch (e) { say(e.message, true); } render(); }
+function usual(k, i) { const v = S.nights.slice(i + 1).filter(n => !apart(n.day, S.nights[i].day)).slice(0, 14).map(n => n[k]).filter(x => x != null); return v.length >= 3 ? median(v) : null; }
 function versus(k, i) {
   const v = S.nights[i][k], u = usual(k, i); if (v == null || u === null) return '';
   return Math.abs(v - u) <= KEYS[k][3] ? 'as usual' : `usually ${num(u, KEYS[k][1])}`;
@@ -1600,13 +1606,13 @@ const signPill = level => el('button', { class: 'hi warm', 'aria-label': `${SIGN
 const learning = s => s.known < LEARN ? `learning, ${s.known} of ${LEARN} nights` : 'too little was measured';
 /* Below the cards: what the early warning says, also when there is nothing to warn about. */
 function signRow(f) {
-  if (!f.n) return null; const s = signs(S.nights, f.i);
-  return el('button', { class: 'item signs', onclick: openSigns }, el('span', { class: 't' }, 'Early warning', el('small', {}, s.level === null ? learning(s) : f.late ? `night to ${dayText(f.n.day)}` : 'compared with your usual nights')), el('span', { class: 'go' }, s.level === null ? 'Open' : SIGN[s.level]));
+  if (!f.n) return null; const s = signOf(f.i);
+  return el('button', { class: 'item signs', onclick: openSigns }, el('span', { class: 't' }, 'Early warning', el('small', {}, s.level === null ? learning(s) : sickOn(f.id) ? `sick since ${dayText(sickOn(f.id).from)}` : f.late ? `night to ${dayText(f.n.day)}` : 'compared with your usual nights')), el('span', { class: 'go' }, s.level === null ? 'Open' : SIGN[s.level]));
 }
 function sentence(f) {
   const { n, i, day, v, last, past, late } = f, out = [], walked = day && day.steps >= 50, steps = walked && [past ? 'you walked about ' : 'you have walked about ', hi('Steps', round(day.steps)), past ? ' steps.' : ' steps so far.'];
   const cap = p => p && [p[0].replace('you', 'You'), ...p.slice(1)];
-  const sign = n && !late ? signs(S.nights, i).level : 0;
+  const sign = n && !late ? signOf(i).level : 0;
   if (sign) {
     const u = usual('low', i), d = u === null || n.low == null ? 0 : Math.round(n.low) - Math.round(u);
     out.push(signPill(sign), ` of strain ${past ? 'that' : 'last'} night. You slept `, hi('Sleep', span(long(n))), ...(n.low != null ? [' and your pulse settled to ', hi('Pulse', num(n.low)), d > 2 ? `, ${d} above your usual.` : '.'] : ['.']));
@@ -1692,17 +1698,31 @@ function calmPage() {
 }
 
 /* ---------- Early warning ---------- */
+/* The day shown is the day meant, so an illness that began earlier can be marked from that day. */
+function usualRows(id) {
+  const { sick, from } = S.usual, open = sick.find(x => !x.to), rest = sick.filter(x => x !== open), d = dayText(id), free = { disabled: false };
+  const since = () => setUsual({ sick: [...rest.filter(x => x.from < id).map(x => x.to >= id ? { ...x, to: shift(id, -1) } : x), { from: id, to: null }] });
+  const well = () => setUsual({ sick: open.from < id ? [...rest, { from: open.from, to: shift(id, -1) }] : rest });
+  const again = () => confirm('Learn your usual again from today? The early warning is then quiet until 14 new nights are in. No data is deleted, and you can undo it.') && setUsual({ from: today() });
+  return el('section', { class: 'group' }, el('h2', {}, 'Your usual'),
+    open && id >= open.from ? act('I am well again', open.from === id ? `marked as sick from ${d}` : `since ${d}. Sick from ${dayText(open.from)}`, 'Done', well, free)
+      : act(open ? 'It started earlier' : 'I am sick', open ? `sick since ${d}, not ${dayText(open.from)}` : sickOn(id) ? 'this day is marked already' : `since ${d}. Not counted as usual`, 'Mark', since, { disabled: !open && !!sickOn(id) }),
+    !open && id === today() && el('p', { class: 'small', style: 'padding:0 0 14px' }, 'Did it start earlier? Go back to that day first, then mark it.'),
+    rest.map(x => act(`Sick ${x.from === x.to ? dayText(x.from) : `${dayText(x.from)} to ${dayText(x.to)}`}`, 'not counted as usual', 'Remove', () => setUsual({ sick: sick.filter(y => y !== x) }), free)),
+    from ? act('Started over', `only nights from ${dayText(from)} count`, 'Undo', () => setUsual({ from: null }), free) : act('Start over', 'forget what is usual and learn it again', 'Reset', again, free));
+}
 function signsPage() {
-  const f = dayFacts(), { n, i } = f, s = signs(S.nights, i), odd = s.parts.filter(p => p.points), one = s.level > 0, prev = one && signs(S.nights, i + 1).level > 0;
+  const f = dayFacts(), { n, i } = f, s = signOf(i), odd = s.parts.filter(p => p.points), one = s.level > 0, prev = one && signOf(i + 1).level > 0;
   const words = !n ? f.past ? 'No sleep was stored for this day.' : 'Wear the ring to bed, then sync in the morning.' : s.level === null ? s.known < LEARN ? `It gets to know your normal nights first. ${LEARN - s.known} more to go.` : 'The ring measured too little of this night to tell.'
     : one ? `Your body worked harder than usual${prev ? ', two nights in a row' : ''}. ${s.level > 1 ? 'Rest, and watch how you feel.' : 'Take it easy.'}` : odd.length ? 'One reading was off, which means little by itself.' : 'Your night looks like your usual ones.';
+  const ill = n && sickOn(f.id), sickWords = one ? 'You are marked as sick, and your body is still working harder than usual. Rest.' : 'You are marked as sick, but your night looks like your usual ones.';
   const names = { ...Object.fromEntries(Object.keys(SIGNS).map(k => [k, KEYS[k][0]])), temp: 'Skin asleep' };
   const line = p => { const d = Math.abs(p.v - p.usual), up = SIGNS[p.k][0] > 0; return el('div', { class: 'item trend' }, el('dt', {}, names[p.k], el('small', {}, p.points ? `${show(p.k, d)} ${up ? 'above' : 'below'} usual` : 'as usual')), el('dd', {}, spark(S.nights.slice(i, i + 14).reverse().map(x => x[p.k] ?? null))), el('dd', { class: `val${p.points ? ' odd' : ''}` }, show(p.k, p.v))); };
-  const earlier = n ? S.nights.slice(i + 1, i + 31).map((x, k) => [x, signs(S.nights, i + 1 + k).level]).filter(x => x[1]) : [];
+  const earlier = n ? S.nights.slice(i + 1, i + 31).map((x, k) => [x, signOf(i + 1 + k).level]).filter(x => x[1]) : [];
   return cover('Signs', one ? 'warm' : 'calm', { top: cardTop(f), big: !n ? 'No night' : s.level === null ? 'Learning' : SIGN[s.level], close: true, under: [n && (f.late ? `night to ${dayText(n.day)}` : one ? 'of strain' : s.level === null ? `${Math.min(s.known, LEARN)} of ${LEARN} nights` : 'of strain')] },
-    el('h2', { class: 'claim' }, words), s.parts.length > 0 && list(s.parts.map(line)),
-    one && el('p', { class: 'lead' }, 'A cold on its way can look like this. So can alcohol, hard training, a late meal, a hot room, travel or a bad night.'),
-    earlier.length > 0 && el('section', { class: 'group' }, el('h2', {}, 'Earlier signs'), earlier.slice(0, 6).map(([x, l]) => act(when(x.day, { weekday: 'long', day: 'numeric', month: 'short' }), l > 1 ? 'strong signs' : 'some signs', 'Show', () => pick(x.day), { disabled: false }))),
+    el('h2', { class: 'claim' }, ill && s.level !== null ? sickWords : words), s.parts.length > 0 && list(s.parts.map(line)),
+    one && !ill && el('p', { class: 'lead' }, 'A cold on its way can look like this. So can alcohol, hard training, a late meal, a hot room, travel or a bad night.'),
+    usualRows(f.id), earlier.length > 0 && el('section', { class: 'group' }, el('h2', {}, 'Earlier signs'), earlier.slice(0, 6).map(([x, l]) => act(when(x.day, { weekday: 'long', day: 'numeric', month: 'short' }), l > 1 ? 'strong signs' : 'some signs', 'Show', () => pick(x.day), { disabled: false }))),
     el('p', { class: 'small' }, `Compares skin temperature, lowest pulse, breathing and variability with your own last six weeks. Several have to be off together, or one far off for two nights. It can miss an illness and it can be wrong. If you feel unwell, trust that and not the ring. This is not a medical device.`));
 }
 
@@ -1858,7 +1878,7 @@ if (location.protocol.startsWith('http')) navigator.serviceWorker?.register('sw.
   try {
     if (DEMO) { await startDemo(); render('tab'); return; }
     S.cfg = await DB.get('cfg') || null; S.draft = await DB.get('draft') || null; S.pids = await DB.get('pids') || (S.cfg ? [S.cfg.pid] : []);
-    S.zones = await DB.get('zones') || []; place = makePlace(S.zones);
+    S.usual = await DB.get('usual') || S.usual; S.zones = await DB.get('zones') || []; place = makePlace(S.zones);
     if (S.pids.length) {
       const was = await DB.get('analysis'), old = was !== ANALYSIS, redo = async () => { for (const p of S.pids) await digest(p, 0); await DB.set('pids', S.pids); await DB.set('analysis', ANALYSIS); await load(); };
       await keepZones([...old ? await oldZones() : [], ...zoneNow()]);
